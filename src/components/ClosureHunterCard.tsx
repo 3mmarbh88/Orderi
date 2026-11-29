@@ -115,9 +115,6 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
                 {isEnabled ? 'الصائد مفعّل ⚡' : 'معطّل'}
               </span>
             </div>
-            <p className="text-xs text-white/80 mt-0.5 leading-relaxed">
-              يراقب رسائل واتساب اللاحقة («تم»، «حصلت»، «تم الحجز»، «شالوه»، والرموز) ويحذف الطلب المحجوز فوراً
-            </p>
           </div>
         </div>
 
@@ -158,10 +155,6 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
             </span>
           </div>
 
-          <p className="text-[11px] text-amber-900/80 leading-relaxed">
-            إذا كتب شخص بالقروب كلمة قصيرة مثل «تم» دون ذكر المنطقة أو اسم صاحب الإعلان، حدد تصرف النظام:
-          </p>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
             <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
               ambiguousAction === 'flag'
@@ -197,9 +190,6 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
               />
               <div className="text-xs">
                 <span className="font-black text-slate-900 block">↻ تجاهل وإبقاء الطلب نشطاً</span>
-                <span className="text-[10px] text-slate-500 mt-0.5 block leading-relaxed">
-                  لا يُحذف الطلب إلا إذا كان التأكيد صريحاً من المعلن نفسه أو باقتباس مباشر.
-                </span>
               </div>
             </label>
           </div>

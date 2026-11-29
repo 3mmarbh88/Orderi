@@ -877,13 +877,13 @@ export function FilterSettings({
           <button
             type="button"
             onClick={() => setLocalFilter({ ...localFilter, allJoinedGroupsMode: true, selectedGroups: [] })}
-            className={`p-3.5 rounded-2xl border text-right transition-all flex items-start gap-3 cursor-pointer ${
+            className={`p-3.5 rounded-2xl border text-right transition-all flex items-center gap-3 cursor-pointer ${
               localFilter.allJoinedGroupsMode === true
                 ? 'bg-emerald-500/10 border-emerald-500 ring-2 ring-emerald-500/20 text-slate-900'
                 : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
             }`}
           >
-            <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+            <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
               localFilter.allJoinedGroupsMode === true 
                 ? 'border-emerald-600 bg-emerald-600 text-white' 
                 : 'border-slate-300 bg-white'
@@ -894,22 +894,19 @@ export function FilterSettings({
               <span className="text-xs font-black text-slate-900 block">
                 مراقبة جميع قروبات واتساب ⚠️ (تشمل الشخصية)
               </span>
-              <span className="text-[11px] text-slate-500 mt-0.5 block">
-                يسمح لكل القروبات، بما فيها العائلية والشخصية؛ استخدمه فقط إذا كنت تريد ذلك
-              </span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setLocalFilter({ ...localFilter, allJoinedGroupsMode: false, selectedGroups: [] })}
-            className={`p-3.5 rounded-2xl border text-right transition-all flex items-start gap-3 cursor-pointer ${
+            className={`p-3.5 rounded-2xl border text-right transition-all flex items-center gap-3 cursor-pointer ${
               localFilter.allJoinedGroupsMode === false
                 ? 'bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 text-slate-900'
                 : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
             }`}
           >
-            <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+            <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
               localFilter.allJoinedGroupsMode === false 
                 ? 'border-blue-600 bg-blue-600 text-white' 
                 : 'border-slate-300 bg-white'
@@ -919,9 +916,6 @@ export function FilterSettings({
             <div>
               <span className="text-xs font-black text-slate-900 block">
                 تحديد قروبات معينة فقط من واتسابي 🎯
-              </span>
-              <span className="text-[11px] text-slate-500 mt-0.5 block">
-                استقبال الإعلانات فقط من القروبات المفعلة أدناه وتجاهل باقي القروبات
               </span>
             </div>
           </button>
