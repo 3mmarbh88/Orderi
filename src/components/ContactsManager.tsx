@@ -144,9 +144,6 @@ export function ContactsManager({
             <strong className="text-xs font-black text-slate-900 block">
               حجب طلبات القائمة السوداء تلقائياً
             </strong>
-            <span className="text-[11px] text-slate-500">
-              استبعاد وإخفاء أي طلب صادر من أرقام القائمة السوداء من الرادار فور وصوله
-            </span>
           </div>
         </div>
 

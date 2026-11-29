@@ -117,7 +117,7 @@ export function SplashScreen({
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
             <Zap className="w-3.5 h-3.5 fill-emerald-400" />
-            <span>نظام الذكاء الاصطناعي لكباتن التوصيل</span>
+            <span>نظام الذكاء الاصطناعي لطلبات التوصيل</span>
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
@@ -155,7 +155,7 @@ export function SplashScreen({
       <div className="w-full max-w-sm flex flex-col items-center justify-center pb-safe pt-2 text-center">
         <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500/80" />
-          <span>إصدار 2026 المطور • مخصص لكباتن التوصيل بمملكة البحرين</span>
+          <span>إصدار 2026 المطور • مخصص لمناديب التوصيل بمملكة البحرين</span>
         </div>
       </div>
     </div>

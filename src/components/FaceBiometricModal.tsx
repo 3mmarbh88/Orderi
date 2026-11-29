@@ -71,7 +71,7 @@ export function FaceBiometricModal({
 
     const defaultCaptain: CaptainUser = {
       id: `cpt-${Date.now()}`,
-      name: 'كابتن رادار البحرين المعتمد',
+      name: 'رادار الواتساب المعتمد',
       phone: '97339000000',
       vehicleType: 'car',
       isActivated: true,
@@ -90,7 +90,7 @@ export function FaceBiometricModal({
     setIsBiometricVerified(true);
     setScanStage('matched');
     setMatchScore(98);
-    setStatusText('✅ تم التحقق البيومتري من وجه الكابتن بنجاح (98%)! مرحباً بك 🇧🇭');
+    setStatusText('✅ تم التحقق البيومتري من الوجه بنجاح (98%)! مرحباً بك 🇧🇭');
 
     try {
       playAlertTone('cash_register', 80);
@@ -308,11 +308,11 @@ export function FaceBiometricModal({
       } else if (count === 2) {
         setScanStage('aligning');
         setMatchScore(70);
-        setStatusText('مطابقة محاذاة العينين والأنف مع بصمة الكابتن...');
+        setStatusText('مطابقة محاذاة العينين والأنف مع البصمة المسجلة...');
       } else if (count === 3) {
         setScanStage('analyzing');
         setMatchScore(92);
-        setStatusText('التحقق الحيوي النهائي وتأكيد هوية الكابتن...');
+        setStatusText('التحقق الحيوي النهائي وتأكيد الهوية...');
       } else if (count >= 4) {
         // Sustained face verification passed!
         finalizeSuccessfulFaceMatch();
@@ -437,7 +437,7 @@ export function FaceBiometricModal({
             <span>بصمة الوجه الذكية Face ID بالكاميرا 🇧🇭</span>
           </div>
           <h3 className="text-base sm:text-lg font-black text-white">
-            التحقق البيومتري من هوية الكابتن
+            التحقق البيومتري من الهوية
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
             ضع وجهك داخل الإطار الدائري لمطابقة الملامح والدخول التلقائي

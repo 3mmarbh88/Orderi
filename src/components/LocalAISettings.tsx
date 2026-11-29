@@ -4,21 +4,16 @@ import {
   ShieldCheck, 
   RefreshCw,
   Check,
-  Play,
-  Sparkles,
-  Zap,
   MapPin,
   CheckCircle2,
   Layers,
-  CloudLightning,
-  AlertTriangle
+  CloudLightning
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { OrderFilter } from '../types';
 import { 
   checkLocalAIStatus,
-  DEFAULT_LOCAL_AI_CONFIG,
-  parseWhatsAppOrderWithLocalAi
+  DEFAULT_LOCAL_AI_CONFIG
 } from '../utils/localAiOrderParser';
 import { 
   HERE_WE_GO_BAHRAIN_PLACES, 
@@ -56,25 +51,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
   const [modelStatus, setModelStatus] = useState<any>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [readinessAudit, setReadinessAudit] = useState<ReadinessAudit | null>(null);
-  const [testText, setTestText] = useState('مطلوب مندوب استلام فوري من سيتي سنتر السيف الى الرفاع دينارين ونص');
-  const [testResult, setTestResult] = useState<any>(null);
-  const [isTesting, setIsTesting] = useState(false);
-
-  const handleRunLiveInference = async (textToRun = testText) => {
-    setIsTesting(true);
-    try {
-      const res = await parseWhatsAppOrderWithLocalAi(textToRun, {
-        hybridMode: filter.localAiConfig?.hybridMode !== false,
-        forceAi: filter.localAiConfig?.hybridMode === false,
-        useCloudFallback: filter.useCloudAiFallback === true,
-      });
-      setTestResult(res);
-    } catch (e: any) {
-      console.warn('Test inference failed', e);
-    } finally {
-      setIsTesting(false);
-    }
-  };
 
   const fetchStatus = async () => {
     try {
@@ -327,11 +303,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
         <div className="p-3.5 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-black text-slate-900">طريقة تحليل رسائل Spider</div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              {filter.localAiConfig?.hybridMode === false
-                ? 'يحاول Gemma المحلي تحليل الرسالة أولاً على Android؛ إذا لم يكن جاهزاً يعود Orderi إلى القواعد المحلية. لا تُرسل الرسائل للسحابة إلا عند تفعيل الخيار بشكل منفصل.'
-                : 'الوضع الهجين: القواعد المحلية تعالج الطلبات الواضحة بسرعة، ويُستدعى Gemma عند الحاجة إذا كان محمّلاً وجاهزاً.'}
-            </p>
           </div>
           <label className="flex items-center gap-2 shrink-0 cursor-pointer text-xs font-bold text-slate-700">
             <span>{filter.localAiConfig?.hybridMode === false ? 'الذكاء الاصطناعي أولاً' : 'الوضع الهجين السريع'}</span>
@@ -359,9 +330,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
             </div>
             <div>
               <span className="font-black text-indigo-950 block">هندسة الاستدلال المتعدد (Multi-Tier Cascade)</span>
-              <span className="text-[11px] text-indigo-800/80">
-                تحليل محلي بالقواعد، ثم Gemma عند توفر النموذج؛ لا يُستخدم التحليل السحابي إلا بعد تفعيله صراحةً.
-              </span>
             </div>
           </div>
 
@@ -377,132 +345,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
               <span className="text-[11px] text-slate-500">{filter.useCloudAiFallback === true ? 'مفعّلة' : 'متوقفة افتراضياً'}</span>
             </label>
           </div>
-        </div>
-
-        {/* Interactive Live AI Inference Sandbox */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-950 text-white border border-indigo-800/60 shadow-lg space-y-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
-                <Sparkles className="w-4 h-4 text-emerald-400" />
-              </div>
-              <div>
-                <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-2">
-                  <span>مختبر فحص واستدلال الذكاء الاصطناعي الحي ⚡</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                    Gemma 3 1B INT4 + HERE WeGo
-                  </span>
-                </h4>
-                <p className="text-[11px] text-slate-300 mt-0.5">
-                  جرب أي نص رسالة واتساب واضغط تشغيل لمشاهدة استخراج الموقع من معالم HERE WeGo وتحديد السعر وكشف الركاب
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Preset Buttons */}
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              'مطلوب مندوب استلام فوري من سيتي سنتر السيف الى الرفاع دينارين ونص',
-              'اوردر من مجمع الإنماء بالرفاع الى مدينة حمد دوار 7 دينارين كاش',
-              'توصيل عطور من المحرق سوق القيصرية الى توبلي 3 د.ب مستعجل',
-              'توصيل شخصين من المنامة الى سار (طلب ركاب للتجربة)',
-            ].map((preset, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setTestText(preset);
-                  handleRunLiveInference(preset);
-                }}
-                className="text-[10px] px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all cursor-pointer truncate max-w-full"
-              >
-                📝 تجربة: {preset.substring(0, 35)}...
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={testText}
-              onChange={(e) => setTestText(e.target.value)}
-              placeholder="اكتب أو الصق نص رسالة واتساب هنا..."
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-800/90 text-white placeholder-slate-400 border border-slate-700 text-xs focus:outline-none focus:border-indigo-400"
-            />
-            <button
-              type="button"
-              onClick={() => handleRunLiveInference()}
-              disabled={isTesting || !testText.trim()}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md active:scale-95 disabled:opacity-50 shrink-0"
-            >
-              <Play className={`w-3.5 h-3.5 fill-current ${isTesting ? 'animate-spin' : ''}`} />
-              <span>{isTesting ? 'جاري الاستدلال...' : 'تشغيل الاستدلال الفوري ⚡'}</span>
-            </button>
-          </div>
-
-          {/* Test Inference Result Box */}
-          {testResult && (
-            <div className="p-3.5 rounded-xl bg-slate-900 border border-indigo-700/50 space-y-2 animate-in fade-in duration-150">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 text-xs">
-                <span className="font-black text-emerald-400 flex items-center gap-1.5">
-                  <Check className="w-4 h-4 text-emerald-400" />
-                  <span>تم استخراج وفحص الطلب بنجاح:</span>
-                </span>
-                <div className="flex items-center gap-2 font-mono text-[11px]">
-                  <span className="px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-700">
-                    السرعة: {testResult.inferenceMs} ms
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
-                    الدقة: {testResult.confidence}%
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                    المحرك: {testResult.parseMethod === 'cloud_ai' ? 'Gemini 3.8 Flash' : 'Gemma 3 1B INT4 + معالم HERE WeGo'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="p-2 rounded-lg bg-slate-800/80">
-                  <span className="text-[10px] text-slate-400 block font-bold">مكان الاستلام</span>
-                  <span className="text-white font-black">{testResult.from || 'غير محدد'}</span>
-                </div>
-                <div className="p-2 rounded-lg bg-slate-800/80">
-                  <span className="text-[10px] text-slate-400 block font-bold">الوجهة</span>
-                  <span className="text-white font-black">{testResult.to || 'غير محدد'}</span>
-                </div>
-                <div className="p-2 rounded-lg bg-slate-800/80">
-                  <span className="text-[10px] text-slate-400 block font-bold">السعر المقدر</span>
-                  <span className="text-emerald-400 font-black">
-                    {testResult.price > 0 ? `${testResult.price} د.ب` : 'غير محدد'}
-                  </span>
-                </div>
-                <div className="p-2 rounded-lg bg-slate-800/80">
-                  <span className="text-[10px] text-slate-400 block font-bold">رادار الركاب</span>
-                  <span className={`font-black ${
-                    testResult.passengerDetection?.level === 'confirmed_passenger'
-                      ? 'text-rose-400'
-                      : testResult.passengerDetection?.level === 'suspicious_passenger'
-                      ? 'text-amber-400'
-                      : 'text-emerald-400'
-                  }`}>
-                    {testResult.passengerDetection?.level === 'confirmed_passenger'
-                      ? 'ركاب (ممنوع ⛔)'
-                      : testResult.passengerDetection?.level === 'suspicious_passenger'
-                      ? 'اشتباه ركاب ⚠️'
-                      : 'آمن (بضائع ✅)'}
-                  </span>
-                </div>
-              </div>
-
-              {testResult.notes && (
-                <div className="text-[11px] text-slate-400 bg-slate-950/60 p-2 rounded-lg border border-slate-800/80 flex items-center gap-1.5">
-                  <span className="text-indigo-400 font-bold">ملاحظات المعالجة:</span>
-                  <span>{testResult.notes}</span>
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
       </div>

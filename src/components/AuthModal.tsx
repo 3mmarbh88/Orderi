@@ -132,6 +132,8 @@ const translations = {
     orBiometricBypass: 'هل نسيت كلمة المرور؟ يمكنك الدخول مباشرة ببصمة الوجه أو بصمة الإصبع إن كانت مفعلة',
     otpSentSuccess: 'تم توليد رمز التحقق بنجاح!',
     resetSuccess: 'تمت إعادة تعيين كلمة المرور بنجاح! يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.',
+    noAccountPrompt: 'ليس عندي حساب؟',
+    createNewAccount: 'عمل حساب جديد',
   },
   en: {
     title: 'Orderi',
@@ -208,6 +210,8 @@ const translations = {
     orBiometricBypass: 'Forgot password? You can log in directly using Face ID or Fingerprint',
     otpSentSuccess: 'Verification code generated successfully!',
     resetSuccess: 'Password reset successfully! You can now log in with your new password.',
+    noAccountPrompt: "Don't have an account?",
+    createNewAccount: 'Create new account',
   }
 };
 
@@ -909,8 +913,8 @@ export function AuthModal({
 
           {/* Tabs */}
 
-          {tab !== 'forgot' ? (
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-white/10 rounded-2xl mt-4 border border-white/10">
+          {tab === 'login' || tab === 'activate' ? (
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-white/10 rounded-2xl mt-4 border border-white/10">
 
               <button
                 type="button"
@@ -919,7 +923,7 @@ export function AuthModal({
                   setErrorMsg('');
                   setSuccessMsg('');
                 }}
-                className={`py-2 px-1 text-center text-xs font-bold rounded-xl transition-all ${
+                className={`py-2 px-1 text-center text-xs font-bold rounded-xl transition-all cursor-pointer ${
                   tab === 'login'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
@@ -931,27 +935,11 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => {
-                  setTab('register');
-                  setErrorMsg('');
-                  setSuccessMsg('');
-                }}
-                className={`py-2 px-1 text-center text-xs font-bold rounded-xl transition-all ${
-                  tab === 'register'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                {tr.tabRegister}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
                   setTab('activate');
                   setErrorMsg('');
                   setSuccessMsg('');
                 }}
-                className={`py-2 px-1 text-center text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 ${
+                className={`py-2 px-1 text-center text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer ${
                   tab === 'activate'
                     ? 'bg-emerald-500 text-slate-950 font-black shadow-xs'
                     : 'text-emerald-300 hover:text-emerald-200 hover:bg-white/5'
@@ -965,8 +953,12 @@ export function AuthModal({
           ) : (
             <div className="flex items-center justify-between p-2 bg-white/10 rounded-2xl mt-4 border border-white/10">
               <div className="flex items-center gap-2 text-white font-black text-xs px-2">
-                <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{tr.forgotTitle}</span>
+                {tab === 'register' ? (
+                  <User className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" />
+                )}
+                <span>{tab === 'register' ? tr.tabRegister : tr.forgotTitle}</span>
               </div>
               <button
                 type="button"
@@ -1109,8 +1101,8 @@ export function AuthModal({
 
                 </div>
 
-                {/* Forgot Password Link */}
-                <div className="flex items-center justify-between pt-1">
+                {/* Forgot Password & Create New Account Links */}
+                <div className="flex flex-nowrap items-center justify-between gap-1.5 pt-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -1122,7 +1114,7 @@ export function AuthModal({
                       setErrorMsg('');
                       setSuccessMsg('');
                     }}
-                    className="text-xs font-bold text-emerald-600 hover:text-emerald-700 hover:underline flex items-center gap-1 cursor-pointer transition-colors"
+                    className="text-[11px] sm:text-xs font-bold text-emerald-600 hover:text-emerald-700 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   >
                     <HelpCircle className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
                     <span>{tr.forgotPassword}</span>
@@ -1131,16 +1123,16 @@ export function AuthModal({
                   <button
                     type="button"
                     onClick={() => {
-                      const phone = loginPhone.trim();
-                      setForgotPhone(phone);
-                      setTab('forgot');
-                      if (phone) {
-                        handleSendResetOtp();
-                      }
+                      setTab('register');
+                      setErrorMsg('');
+                      setSuccessMsg('');
                     }}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-emerald-600 transition-colors cursor-pointer"
+                    className="text-[11px] sm:text-xs font-semibold text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
-                    {lang === 'ar' ? 'استعادة الرمز 📲' : 'Recover OTP 📲'}
+                    <span>{tr.noAccountPrompt}</span>
+                    <span className="font-black text-emerald-600 underline underline-offset-2">
+                      {tr.createNewAccount}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1481,6 +1473,20 @@ export function AuthModal({
 
                 </button>
 
+              </div>
+
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('login');
+                    setErrorMsg('');
+                    setSuccessMsg('');
+                  }}
+                  className="text-xs font-bold text-slate-600 hover:text-slate-900 underline py-1 cursor-pointer"
+                >
+                  {tr.backToLogin}
+                </button>
               </div>
 
             </form>

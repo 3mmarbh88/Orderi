@@ -354,7 +354,7 @@ async function apiRequest<T extends ServerResponse>(
 
 export const DEFAULT_DEMO_CAPTAIN: CaptainUser = {
   id: 'captain_bh_owner',
-  name: 'كابتن النظام',
+  name: 'رادار الواتساب المعتمد',
   phone: '33123456',
   vehicleType: 'car',
   isActivated: false,
@@ -364,8 +364,19 @@ export const DEFAULT_DEMO_CAPTAIN: CaptainUser = {
 
 let currentUserMemory: CaptainUser | null = null;
 
+function sanitizeLegacyUserName(user: CaptainUser): CaptainUser {
+  if (
+    user.name === 'كابتن رادار البحرين المعتمد' ||
+    user.name === 'كابتن النظام'
+  ) {
+    return { ...user, name: 'رادار الواتساب المعتمد' };
+  }
+  return user;
+}
+
 export function getCurrentUser(): CaptainUser | null {
   if (currentUserMemory) {
+    currentUserMemory = sanitizeLegacyUserName(currentUserMemory);
     return currentUserMemory;
   }
 
@@ -376,7 +387,11 @@ export function getCurrentUser(): CaptainUser | null {
   }
 
   try {
-    const user = JSON.parse(raw) as CaptainUser;
+    const parsed = JSON.parse(raw) as CaptainUser;
+    const user = sanitizeLegacyUserName(parsed);
+    if (user.name !== parsed.name) {
+      writeStorage(STORAGE_CURRENT_USER_KEY, JSON.stringify(user));
+    }
     currentUserMemory = user;
     return user;
   } catch {
@@ -1422,7 +1437,7 @@ export async function authenticateWithBiometrics(
   if (!user && profile) {
     user = {
       id: binding?.userId || `captain_${profile.phone || 'device'}`,
-      name: profile.name || 'كابتن النظام',
+      name: profile.name || 'رادار الواتساب المعتمد',
       phone: profile.phone || '',
       password: '',
       vehicleType: profile.vehicleType || 'car',
@@ -1486,7 +1501,7 @@ export async function authenticateWithBiometrics(
         ((opts) => OrderiBiometric.authenticate(opts));
       const nativeResult = await authFn({
         title: 'التحقق ببصمة الإصبع — Orderi',
-        subtitle: `تأكيد دخول الكابتن (${user.name})`,
+        subtitle: `تأكيد الدخول (${user.name})`,
         description: 'ضع إصبعك على مستشعر البصمة لفتح حسابك بأمان.',
         negativeButtonText: 'إلغاء',
       });
@@ -1800,7 +1815,7 @@ export async function resetPasswordWithVerification(
   } else {
     currentUser = {
       id: `capt-${Date.now().toString().slice(-5)}`,
-      name: profile?.name || `كابتن (${cleanPhone})`,
+      name: profile?.name || `مندوب (${cleanPhone})`,
       phone: cleanPhone,
       password: newPassword,
       vehicleType: profile?.vehicleType || 'car',

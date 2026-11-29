@@ -3134,7 +3134,7 @@ function OrderiApp({
               ...ord,
               status: 'closed_taken',
               closedAt: new Date(),
-              closureReason: 'تم تأكيد إغلاقه يدوياً من قبل الكابتن بناءً على رد القروب.',
+              closureReason: 'تم تأكيد إغلاقه يدوياً بناءً على رد القروب.',
             }
           : ord
       )

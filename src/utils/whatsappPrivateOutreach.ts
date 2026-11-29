@@ -549,10 +549,10 @@ export function formatAdvertiserPrivateMessage(order: ParsedOrder): string {
   if (isPassenger) {
     const passengerSuffix =
       order.passengerCount && order.passengerCount > 1 ? ` (${order.passengerCount} ركاب)` : '';
-    return `السلام عليكم، أنا كابتن توصيل وأرغب في قبول مشوار توصيل الراكب${passengerSuffix} من ${pickup} إلى ${destination} ${priceSegment}. هل ما زال الطلب متاحًا؟`;
+    return `السلام عليكم، أنا مندوب توصيل وأرغب في قبول مشوار توصيل الراكب${passengerSuffix} من ${pickup} إلى ${destination} ${priceSegment}. هل ما زال الطلب متاحًا؟`;
   }
 
-  return `السلام عليكم، أنا كابتن توصيل وأرغب في قبول طلبكم من ${pickup} إلى ${destination} ${priceSegment}. هل ما زال الطلب متاحًا؟`;
+  return `السلام عليكم، أنا مندوب توصيل وأرغب في قبول طلبكم من ${pickup} إلى ${destination} ${priceSegment}. هل ما زال الطلب متاحًا؟`;
 }
 
 /**

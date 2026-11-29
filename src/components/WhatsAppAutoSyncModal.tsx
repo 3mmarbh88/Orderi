@@ -104,11 +104,11 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   onRefreshBridgeStatus,
   onOpenBridgeView,
 }) => {
-  const resolveInitialTab = (t?: string): 'messenger' | 'listener' | 'webhook' => {
-    if (t === 'listener' || t === 'webhook') return t;
+  const resolveInitialTab = (t?: string): 'messenger' | 'listener' => {
+    if (t === 'listener') return 'listener';
     return 'messenger';
   };
-  const [activeTab, setActiveTab] = useState<'messenger' | 'listener' | 'webhook'>(
+  const [activeTab, setActiveTab] = useState<'messenger' | 'listener'>(
     () => resolveInitialTab(initialTab)
   );
   const [nativeListenerEnabled, setNativeListenerEnabled] = useState(false);
@@ -452,7 +452,6 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   if (!isOpen) return null;
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const webhookUrl = `${currentOrigin}/api/whatsapp/webhook`;
   const listenerEndpoint = `${currentOrigin}/api/android/notifications`;
 
   const handleRefreshQR = async () => {
@@ -680,15 +679,15 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
           </button>
         </div>
 
-        {/* 4-Column Segmented Tab Navigation (Single-line labels fitting 360px+ without horizontal scroll) */}
+        {/* 2-Column Segmented Tab Navigation */}
         <div className="px-3 py-2 sm:px-6 bg-slate-50 border-b border-slate-200 shrink-0">
-          <div className="grid grid-cols-4 gap-1 p-1 bg-slate-200/75 rounded-xl select-none" role="tablist">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/75 rounded-xl select-none" role="tablist">
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'messenger'}
               onClick={() => setActiveTab('messenger')}
-              className={`min-h-[44px] flex items-center justify-center gap-1 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs transition-all cursor-pointer ${
+              className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs transition-all cursor-pointer ${
                 activeTab === 'messenger'
                   ? 'bg-white text-emerald-800 font-black shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 font-bold'
@@ -703,7 +702,7 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
               role="tab"
               aria-selected={activeTab === 'listener'}
               onClick={() => setActiveTab('listener')}
-              className={`min-h-[44px] flex items-center justify-center gap-1 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs transition-all cursor-pointer ${
+              className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs transition-all cursor-pointer ${
                 activeTab === 'listener'
                   ? 'bg-white text-emerald-800 font-black shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 font-bold'
@@ -711,21 +710,6 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
             >
               <Smartphone className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
               <span className="whitespace-nowrap truncate">قارئ APK</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'webhook'}
-              onClick={() => setActiveTab('webhook')}
-              className={`min-h-[44px] flex items-center justify-center gap-1 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs transition-all cursor-pointer ${
-                activeTab === 'webhook'
-                  ? 'bg-white text-emerald-800 font-black shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 font-bold'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
-              <span className="whitespace-nowrap truncate">الويب هوك</span>
             </button>
           </div>
         </div>
@@ -1336,54 +1320,6 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: Direct Webhook & APIs */}
-          {activeTab === 'webhook' && (
-            <div className="space-y-4">
-              <section className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-black text-slate-900">
-                    رابط الويب هوك العام (Webhook URL)
-                  </span>
-                  <span className="text-xs text-emerald-700 font-bold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>متاح للاستقبال</span>
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <div
-                    dir="ltr"
-                    className="w-full sm:flex-1 bg-white px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono text-slate-800 break-all select-all"
-                  >
-                    {webhookUrl}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(webhookUrl, 'url')}
-                    className="w-full sm:w-auto min-h-[44px] shrink-0 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-xs cursor-pointer transition-all"
-                  >
-                    {copiedUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط'}</span>
-                  </button>
-                </div>
-              </section>
-
-              <section className="space-y-2">
-                <span className="text-xs font-black text-slate-800 block">بنية كائن JSON المطلوب إرساله:</span>
-                <pre
-                  dir="ltr"
-                  className="p-3.5 bg-slate-900 text-emerald-400 font-mono text-xs rounded-xl text-left whitespace-pre-wrap break-words"
-                >
-{`{
-  "text": "طلب توصيل من الرفاع إلى السيف 3.5 دينار 39123456",
-  "sender": "بوتيك دانة للأزياء",
-  "group": "محادثة خاصة / تاجر مباشر",
-  "phone": "97339123456"
-}`}
-                </pre>
-              </section>
-            </div>
-          )}
         </div>
 
         {/* Sticky Modal Footer */}

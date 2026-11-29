@@ -857,9 +857,6 @@ export function FilterSettings({
                     دون فتح واتساب
                   </span>
                 </div>
-                <span className="text-[11px] text-slate-600 block mt-0.5">
-                  التقاط إشعارات أندرويد من جميع القروبات الموثّقة، بما فيها غير المحددة والمؤرشفة، عندما يرسل واتساب إشعاراً
-                </span>
               </div>
             </div>
 
@@ -873,19 +870,6 @@ export function FilterSettings({
               <div className="w-11 h-6 bg-slate-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
             </label>
           </div>
-
-          {localFilter.monitorArchivedGroups !== false && (
-            <div className="px-4 pb-4 pt-1 border-t border-amber-200/60 bg-amber-50/40">
-              <div className="p-3.5 rounded-xl bg-white/95 border border-amber-300/80 space-y-2">
-                <p className="text-[11px] text-slate-700 leading-relaxed">
-                  يلتقط Orderi إشعارات القروبات الموثّقة الجديدة من مستمع إشعارات أندرويد، حتى لو لم تكن القروبات محددة داخل Orderi، ولا يفتح واتساب أو يتنقل بين المحادثات.
-                </p>
-                <p className="text-[11px] text-amber-900 leading-relaxed font-semibold">
-                  تنبيه: إذا منع واتساب إرسال إشعارات القروب المؤرشف، فلن تصل الرسالة إلى Orderi. هذا الخيار لا يسترجع الرسائل القديمة ولا يقرأ محتوى المحادثات التي لم يصدر عنها إشعار.
-                </p>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Mode Selector */}
@@ -1178,9 +1162,6 @@ export function FilterSettings({
                   <h4 className="text-xs sm:text-sm font-black text-slate-900">
                     الحظر والتصفية التلقائية لإعلاناتي الشخصية:
                   </h4>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    عند التفعيل، يتعرف الذكاء الاصطناعي على رسائلك ورقم هاتفك وتوقيعك في القروبات ويستبعدها تماماً من إصدار نغمات أو إشغال الرادار.
-                  </p>
                 </div>
 
                 <label className="relative inline-flex items-center gap-2 cursor-pointer select-none self-start sm:self-auto">
@@ -1234,9 +1215,6 @@ export function FilterSettings({
                       مستبعد تلقائياً ✓
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
-                    لا داعي لكتابة رقم هاتفك؛ يتعرف الذكاء الاصطناعي على رسائلك وبرودكاستاتك المعلنة بهذا الرقم في كافة القروبات ويستبعدها تلقائياً من الرادار والتنبيهات لحماية تركيزك.
-                  </p>
                 </div>
               </div>
 
@@ -1253,30 +1231,32 @@ export function FilterSettings({
                 </div>
 
                 {/* Tag list */}
-                <div className="flex flex-wrap gap-2">
-                  {(localFilter.captainCustomSignatures || ['#مندوب_توصيل', '#كابتن_توصيل']).map((sig) => (
-                    <span
-                      key={sig}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-purple-50 text-purple-900 border border-purple-200 shadow-2xs"
-                    >
-                      <span>{sig}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const current = localFilter.captainCustomSignatures || ['#مندوب_توصيل', '#كابتن_توصيل'];
-                          setLocalFilter({
-                            ...localFilter,
-                            captainCustomSignatures: current.filter((s) => s !== sig),
-                          });
-                        }}
-                        className="text-purple-400 hover:text-rose-600 p-0.5 rounded cursor-pointer"
-                        title="حذف هذا التوقيع"
+                {(localFilter.captainCustomSignatures || []).length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {(localFilter.captainCustomSignatures || []).map((sig) => (
+                      <span
+                        key={sig}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-purple-50 text-purple-900 border border-purple-200 shadow-2xs"
                       >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
+                        <span>{sig}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const current = localFilter.captainCustomSignatures || [];
+                            setLocalFilter({
+                              ...localFilter,
+                              captainCustomSignatures: current.filter((s) => s !== sig),
+                            });
+                          }}
+                          className="text-purple-400 hover:text-rose-600 p-0.5 rounded cursor-pointer"
+                          title="حذف هذا التوقيع"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {/* Add new signature input */}
                 <div className="flex items-center gap-2 pt-1">
@@ -1289,7 +1269,7 @@ export function FilterSettings({
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         if (newSignatureInput.trim()) {
-                          const current = localFilter.captainCustomSignatures || ['#مندوب_توصيل', '#كابتن_توصيل'];
+                          const current = localFilter.captainCustomSignatures || [];
                           if (!current.includes(newSignatureInput.trim())) {
                             setLocalFilter({
                               ...localFilter,
@@ -1306,7 +1286,7 @@ export function FilterSettings({
                     type="button"
                     onClick={() => {
                       if (newSignatureInput.trim()) {
-                        const current = localFilter.captainCustomSignatures || ['#مندوب_توصيل', '#كابتن_توصيل'];
+                        const current = localFilter.captainCustomSignatures || [];
                         if (!current.includes(newSignatureInput.trim())) {
                           setLocalFilter({
                             ...localFilter,
@@ -1374,9 +1354,6 @@ export function FilterSettings({
                   <h4 className="text-xs sm:text-sm font-black text-slate-900">
                     تنبيه وتحذير إعلانات نقل الأشخاص (توصيل أشخاص ممنوع):
                   </h4>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    يظهر إعلان نقل الأشخاص بتحذير أحمر إذا اجتاز شروط الفلتر. عند تفعيل «إلغاء غير المطابق»، يُخفى الإعلان غير المطابق مثل بقية الطلبات.
-                  </p>
                 </div>
 
                 <label className="relative inline-flex items-center gap-2 cursor-pointer select-none self-start sm:self-auto">
@@ -2088,7 +2065,7 @@ export function FilterSettings({
               </div>
 
               {/* Opt-in Accessibility fallback when silent RemoteInput is absent */}
-              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+              <label className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={Boolean(localFilter.allowAccessibilityAutoOutreach)}
@@ -2098,14 +2075,11 @@ export function FilterSettings({
                       allowAccessibilityAutoOutreach: e.target.checked,
                     })
                   }
-                  className="mt-0.5 w-4 h-4 rounded text-emerald-600 cursor-pointer shrink-0"
+                  className="w-4 h-4 rounded text-emerald-600 cursor-pointer shrink-0"
                 />
-                <div className="space-y-0.5 text-right">
+                <div className="text-right">
                   <span className="text-xs font-black text-emerald-950 block">
                     المتابعة التلقائية عبر خدمة وصول Orderi عند عدم توفر رد صامت ⚡
-                  </span>
-                  <span className="text-[11px] text-emerald-800 leading-relaxed block">
-                    إذا لم يوجد إشعار رد خاص مباشر في الخلفية (وهو الوضع الطبيعي في معظم رسائل المجموعات)، يفتح التطبيق WhatsApp العادي عبر خدمة الوصول لتنفيذ «الرد بشكل خاص» وإرسال رسالتك تلقائياً دون توقف.
                   </span>
                 </div>
               </label>
@@ -2712,78 +2686,10 @@ export function FilterSettings({
                   </div>
                 </div>
 
-                {/* Exclude My Own Ads Card (استبعاد إعلاناتي الشخصية) */}
-                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        localFilter.excludeMyOwnAds !== false ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-500'
-                      }`}>
-                        <User className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-black text-slate-900">استبعاد إعلاناتي الشخصية من الرادار</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                            localFilter.excludeMyOwnAds !== false
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : 'bg-slate-200 text-slate-700'
-                          }`}>
-                            {localFilter.excludeMyOwnAds !== false ? 'مفعل للاستبعاد (ON) ✅' : 'معطل (OFF)'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLocalFilter({
-                          ...localFilter,
-                          excludeMyOwnAds: !(localFilter.excludeMyOwnAds !== false),
-                        });
-                      }}
-                      className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                        localFilter.excludeMyOwnAds !== false ? 'bg-indigo-600' : 'bg-slate-300'
-                      }`}
-                      title="تبديل استبعاد إعلاناتي الشخصية ON / OFF"
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out flex items-center justify-center text-[10px] font-black ${
-                          localFilter.excludeMyOwnAds !== false ? 'translate-x-6 text-indigo-700' : 'translate-x-0 text-slate-400'
-                        }`}
-                      >
-                        {localFilter.excludeMyOwnAds !== false ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* Linked Phone Status Indicator */}
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-500 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      الرقم المستبعد تلقائياً: <strong className="text-slate-800 font-mono" dir="ltr">{currentUser?.phone || localFilter.captainPhone || 'رقم حسابك'}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenSections((prev) => ({ ...prev, self_ads: true }));
-                        setTimeout(() => {
-                          const el = document.getElementById('settings-section-self_ads');
-                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }, 100);
-                      }}
-                      className="text-purple-600 hover:text-purple-800 font-bold hover:underline cursor-pointer"
-                    >
-                      إدارة التوقيعات ➔
-                    </button>
-                  </div>
-                </div>
-
                 {/* Screen Wake Lock Card */}
                 <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
                       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         localFilter.keepScreenAwake ? 'bg-amber-100 text-amber-700' : 'bg-slate-200 text-slate-600'
                       }`}>
@@ -2791,9 +2697,6 @@ export function FilterSettings({
                       </div>
                       <div>
                         <span className="text-xs font-bold text-slate-900 block">إبقاء الشاشة مضاءة (Wake Lock)</span>
-                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                          منع الشاشة من التعتيم أو القفل أثناء تثبيت الهاتف في السيارة
-                        </p>
                       </div>
                     </div>
 
@@ -2809,7 +2712,7 @@ export function FilterSettings({
                           await releaseScreenWakeLock();
                         }
                       }}
-                      className="w-5 h-5 rounded text-amber-600 cursor-pointer shrink-0 mt-1"
+                      className="w-5 h-5 rounded text-amber-600 cursor-pointer shrink-0"
                     />
                   </div>
                 </div>
@@ -2817,15 +2720,12 @@ export function FilterSettings({
 
               {/* PWA Install Banner */}
               <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
+                <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
                     <Smartphone className="w-4 h-4" />
                   </div>
                   <div>
                     <h4 className="text-xs font-bold text-blue-950">تثبيت تطبيق Ordari على هاتفك (PWA)</h4>
-                    <p className="text-[11px] text-blue-800/80 mt-0.5">
-                      سرعة استجابة فائقة، شاشة كاملة بدون متصفح، وأيقونة مباشرة على شاشة الهاتف لتقليل المساحة والاختصار
-                    </p>
                   </div>
                 </div>
                 <PWAInstallButton variant="header" />

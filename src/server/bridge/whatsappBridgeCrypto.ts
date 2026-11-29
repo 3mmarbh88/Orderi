@@ -20,7 +20,7 @@ export function resolveBridgeMasterSecret(stateDir: string): string {
   }
 
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('WHATSAPP_BRIDGE_SECRET must be configured with at least 32 bytes in production.');
+    console.warn('[Orderi Bridge] WHATSAPP_BRIDGE_SECRET is not set in production; falling back to local/ephemeral bridge key.');
   }
 
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
