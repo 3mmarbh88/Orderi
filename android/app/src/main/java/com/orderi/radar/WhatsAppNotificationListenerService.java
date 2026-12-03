@@ -1007,24 +1007,42 @@ public class WhatsAppNotificationListenerService extends NotificationListenerSer
                 CHAT_INTENTS.put(holderCacheKey, intentHolder);
             }
 
-            // Android-native Heads-Up notification. This runs inside the
-            // NotificationListenerService, so it can fire while Orderi's
-            // WebView is backgrounded or suspended.
-            // Raw WhatsApp text must not generate Orderi alerts before Radar validation.
-
-            // Persist before broadcasting. If the WebView is suspended, startup can
+            // Persist before broadcasting. If the WebView is suspended or closed, startup can
             // resume the same event from the queue without losing it.
             if (appendEvent(event)) {
                 Intent broadcast = new Intent(ACTION_EVENT);
                 broadcast.setPackage(getPackageName());
                 broadcast.putExtra("event", event.toString());
                 sendBroadcast(broadcast);
+
+                // When Orderi's Activity/WebView is closed, fire a native WhatsApp-style
+                // heads-up notification directly from this background service so incoming
+                // orders pop up immediately just like WhatsApp even while the app is closed.
+                if (NotificationListenerPlugin.getInstance() == null) {
+                    maybeShowOrderNotification(
+                            resolvedTitle,
+                            detectedGroupName,
+                            detectedSenderName,
+                            detectedSenderPhone,
+                            rawText,
+                            sbn.getPostTime(),
+                            looksLikeGroup
+                    );
+                }
             }
         } catch (Exception ignored) {
         }
     }
 
-    private void maybeShowOrderNotification(String title, String rawText, long postTime, boolean isGroup) {
+    private void maybeShowOrderNotification(
+            String title,
+            String groupName,
+            String senderName,
+            String senderPhone,
+            String rawText,
+            long postTime,
+            boolean isGroup
+    ) {
         String normalized = safe(rawText).toLowerCase()
                 .replace('إ', 'ا').replace('أ', 'ا').replace('آ', 'ا')
                 .replaceAll("\\s+", " ").trim();
@@ -1047,6 +1065,42 @@ public class WhatsAppNotificationListenerService extends NotificationListenerSer
         SharedPreferences filterPrefs = getSharedPreferences("orderi_filter_settings", MODE_PRIVATE);
         boolean notificationsEnabled = filterPrefs.getBoolean("notifications_enabled", true);
         if (!notificationsEnabled) return; // تم إيقاف الإشعارات في الإعدادات
+
+        // استبعاد إعلانات المستخدم الشخصية إذا كان الخيار مفعلاً
+        boolean excludeOwnAds = filterPrefs.getBoolean("exclude_my_own_ads", true);
+        String ownPhoneDigits = safe(filterPrefs.getString("own_phone", "")).replaceAll("\\D", "");
+        if (excludeOwnAds && ownPhoneDigits.length() >= 8) {
+            String ownShort = ownPhoneDigits.length() > 8
+                    ? ownPhoneDigits.substring(ownPhoneDigits.length() - 8)
+                    : ownPhoneDigits;
+            String senderDigits = safe(senderPhone).replaceAll("\\D", "");
+            String textDigits = normalized.replaceAll("\\D", "");
+            if (senderDigits.endsWith(ownShort) || textDigits.contains(ownShort)) {
+                return;
+            }
+        }
+
+        // احترام فلتر القروبات المحددة إذا كان وضع القروبات المحددة مفعلاً
+        boolean allJoinedGroupsMode = filterPrefs.getBoolean("all_joined_groups_mode", true);
+        if (isGroup && !allJoinedGroupsMode) {
+            String selectedJson = filterPrefs.getString("selected_groups", "[]");
+            try {
+                org.json.JSONArray selected = new org.json.JSONArray(selectedJson);
+                if (selected.length() > 0) {
+                    String candidateGroup = (!TextUtils.isEmpty(groupName) ? groupName : safe(title))
+                            .toLowerCase(java.util.Locale.ROOT).trim();
+                    boolean matchedGroup = false;
+                    for (int i = 0; i < selected.length(); i++) {
+                        String g = safe(selected.optString(i, "")).toLowerCase(java.util.Locale.ROOT).trim();
+                        if (!g.isEmpty() && (candidateGroup.equals(g) || candidateGroup.contains(g) || g.contains(candidateGroup))) {
+                            matchedGroup = true;
+                            break;
+                        }
+                    }
+                    if (!matchedGroup) return;
+                }
+            } catch (Exception ignored) {}
+        }
 
         // فحص حظر نقل الركاب حسب إعدادات الفلتر
         boolean blockPassenger = filterPrefs.getBoolean("block_passenger", true);
@@ -1212,61 +1266,26 @@ public class WhatsAppNotificationListenerService extends NotificationListenerSer
             } catch (Exception ignored) {}
         }
 
-        createOrderChannel();
-
         String orderId = "ord-notif-" + Math.abs(fingerprint.hashCode());
-        Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        PendingIntent pendingIntent = null;
-        if (launchIntent != null) {
-            launchIntent.setAction(Intent.ACTION_VIEW);
-            launchIntent.setData(android.net.Uri.parse("orderi://order/" + orderId));
-            launchIntent.putExtra("order_id", orderId);
-            launchIntent.putExtra("from_area", fromArea);
-            launchIntent.putExtra("to_area", toArea);
-            launchIntent.putExtra("price", priceVal);
-            launchIntent.putExtra("raw_text", rawText);
-            launchIntent.putExtra("sender_name", title);
-            launchIntent.putExtra("passenger_count", passengerCount);
-            launchIntent.putExtra("is_passenger", isPassenger);
-            launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            pendingIntent = PendingIntent.getActivity(
-                    this, Math.abs(fingerprint.hashCode()), launchIntent,
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                            : PendingIntent.FLAG_UPDATE_CURRENT);
-        }
+        String resolvedGroup = !TextUtils.isEmpty(groupName) ? groupName : (isGroup ? safe(title) : "");
+        String resolvedSender = !TextUtils.isEmpty(senderName) ? senderName : (!isGroup ? safe(title) : "");
 
-        String clean = rawText.length() > 90 ? rawText.substring(0, 90) + "..." : rawText;
-
-        // Keep the notification compact and consistent with the Radar card.
-        // The route and price are the primary information; avoid verbose prefixes.
-        String routeText = fromArea + " ← " + toArea + (priceDisplay.isEmpty() ? "" : " " + priceDisplay);
-        String notifTitle = isPassenger
-            ? "🚨 طلب نقل ركاب"
-            : routeText;
-        String notifBody = routeText;
-
-        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
-
-        builder.setSmallIcon(com.orderi.radar.R.drawable.orderi_notification_icon)
-                .setContentTitle(notifTitle)
-                .setContentText(routeText)
-                .setStyle(new Notification.BigTextStyle().bigText(notifBody))
-                .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_MESSAGE)
-                .setPriority(Notification.PRIORITY_HIGH)
-                .setDefaults(Notification.DEFAULT_ALL)
-                .setVisibility(Notification.VISIBILITY_PUBLIC);
-
-        if (pendingIntent != null) builder.setContentIntent(pendingIntent);
-
-        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (manager != null) {
-            int id = Math.abs(fingerprint.hashCode());
-            manager.notify(id == 0 ? 1 : id, builder.build());
-        }
+        WhatsAppStyleOrderNotifier.showOrderHeadsUp(
+                this,
+                orderId,
+                fromArea,
+                toArea,
+                priceVal,
+                priceDisplay,
+                rawText,
+                resolvedGroup,
+                resolvedSender,
+                safe(senderPhone),
+                isGroup,
+                isPassenger,
+                passengerCount,
+                postTime
+        );
     }
 
     private void createOrderChannel() {

@@ -153,7 +153,7 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
   // Concise notification route text: المنامة ← المحرق 2 دينار
   const routeText = `${order.from} ← ${order.to} ${priceText}`;
 
-  // 1. Native Android Status Bar Notification
+  // 1. Native Android WhatsApp-Style Heads-Up Notification
   if (isNativeAndroid()) {
     try {
       void OrderiNotificationListener.showOrderNotification({
@@ -166,6 +166,9 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
         groupName: order.groupName || '',
         senderName: order.senderName || '',
         senderPhone: order.senderPhone || '',
+        isGroup: !order.isDirectPrivate && Boolean(order.groupName),
+        isPassenger,
+        passengerCount: order.passengerCount || order.passengerDetection?.passengerCount || 0,
       }).catch((err) => console.warn('[Orderi Native] showOrderNotification error:', err));
     } catch (e) {
       console.warn('[Orderi Native] Failed to dispatch native order notification:', e);
@@ -173,20 +176,29 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
     return;
   }
 
-  // 2. Web browser & PWA notification fallback
+  // 2. Web browser & PWA WhatsApp-Style Heads-Up Notification
   if (!isNotificationSupported()) return;
   if (Notification.permission !== 'granted') return;
 
   try {
     const isVip = order.contactStatus === 'vip';
-    let title = routeText;
+    const senderLabel = (order.senderName && order.senderName.trim()) || order.senderPhone || 'معلن واتساب';
+    const groupLabel = (order.groupName && order.groupName.trim()) || '';
+
+    let title = groupLabel && groupLabel !== senderLabel
+      ? `${senderLabel} • ${groupLabel}`
+      : senderLabel;
     if (isPassenger) {
-      title = `👥 طلب توصيل راكب • ${routeText}`;
+      title = `🚨 نقل ركاب • ${title}`;
     } else if (isVip) {
-      title = `⭐ VIP • ${routeText}`;
+      title = `⭐ VIP • ${title}`;
     }
 
-    const body = `${routeText} (${order.groupName || 'واتساب'})`;
+    const cleanPreview = (order.rawText || '').trim().replace(/\s+/g, ' ');
+    const shortPreview = cleanPreview.length > 110 ? `${cleanPreview.substring(0, 110)}...` : cleanPreview;
+    const body = shortPreview
+      ? `📍 ${routeText}\n${shortPreview}`
+      : `📍 ${routeText}`;
 
     const options: any = {
       body,
@@ -194,14 +206,29 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
       badge: '/whatsapp-icon.png',
       tag: `orderi-order-${order.id}`,
       renotify: true,
+      requireInteraction: true,
       silent: false,
-      vibrate: [200, 100, 200, 100, 200], // Professional tactile vibration
-      actions: [
-        {
-          action: 'open_order',
-          title: 'عرض وتفاصيل الأوردر 🚗',
-        },
-      ],
+      dir: 'rtl',
+      lang: 'ar',
+      timestamp: Date.now(),
+      vibrate: [180, 90, 180],
+      actions: isPassenger
+        ? [
+            {
+              action: 'open_order',
+              title: 'عرض التفاصيل',
+            },
+          ]
+        : [
+            {
+              action: 'accept_order',
+              title: 'قبول الطلب ✓',
+            },
+            {
+              action: 'open_order',
+              title: 'عرض التفاصيل',
+            },
+          ],
       data: {
         orderId: order.id,
         order,
@@ -216,10 +243,13 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
       }
     } catch {}
 
-    // If Service Worker registration is available, use showNotification for better mobile background persistence
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.ready.then((reg) => {
-        reg.showNotification(title, options);
+    // Prefer Service Worker showNotification so installed PWAs show OS heads-up popups with action buttons
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (reg && typeof reg.showNotification === 'function') {
+          return reg.showNotification(title, options);
+        }
+        return navigator.serviceWorker.ready.then((readyReg) => readyReg.showNotification(title, options));
       }).catch(() => {
         createWindowNotification(title, options, order);
       });

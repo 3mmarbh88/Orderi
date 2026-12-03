@@ -147,6 +147,9 @@ interface OrderiNotificationListenerPlugin {
     groupName?: string;
     senderName?: string;
     senderPhone?: string;
+    isGroup?: boolean;
+    isPassenger?: boolean;
+    passengerCount?: number;
   }): Promise<void>;
   cancelOrderNotification(options: { orderId: string }): Promise<void>;
   cancelAllOrderNotifications(): Promise<void>;
@@ -161,6 +164,10 @@ interface OrderiNotificationListenerPlugin {
     driverLon?: number;
     blockPassenger?: boolean;
     notificationsEnabled?: boolean;
+    allJoinedGroupsMode?: boolean;
+    selectedGroups?: string[];
+    excludeMyOwnAds?: boolean;
+    ownPhone?: string;
   }): Promise<void>;
   markAllAsRead(options?: { groupNames?: string[]; includeArchived?: boolean }): Promise<{ success: boolean; markedCount: number; archivedAutomationStarted?: boolean; accessibilityRequired?: boolean; whatsAppOpened?: boolean; archivedChatsVisited?: number }>;
   getReadAllStatus(): Promise<{ status: string; visited: number; detail?: string; updatedAt?: number }>;

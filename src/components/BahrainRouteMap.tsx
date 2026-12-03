@@ -555,9 +555,6 @@ export function BahrainRouteMap({
                 <span>{orders.length} طلبات بالرادار</span>
               </span>
             </div>
-            <p className="text-[11px] text-slate-500">
-              نقاط مضيئة توضح أماكن الطلبات الملتقطة بالرادار ومسارات التوصيل التفاعلية
-            </p>
           </div>
         </div>
 

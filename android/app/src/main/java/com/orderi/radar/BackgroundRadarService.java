@@ -20,6 +20,7 @@ public class BackgroundRadarService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+        WhatsAppStyleOrderNotifier.ensureChannel(this);
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -42,8 +43,20 @@ public class BackgroundRadarService extends Service {
         return START_STICKY;
     }
     @Override public void onTaskRemoved(Intent rootIntent) {
-        Log.i(TAG, "Task removed; stop radar until user opens Orderi again");
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, false).apply();
+        android.content.SharedPreferences runtimePrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        android.content.SharedPreferences filterPrefs = getSharedPreferences("orderi_filter_settings", MODE_PRIVATE);
+        boolean licensed = runtimePrefs.getBoolean(KEY_LICENSED, false);
+        boolean enabled = runtimePrefs.getBoolean(KEY_ENABLED, false);
+        boolean notificationsEnabled = filterPrefs.getBoolean("notifications_enabled", true);
+
+        if (licensed && enabled && notificationsEnabled) {
+            Log.i(TAG, "Task removed; keeping radar active for closed-app WhatsApp heads-up notifications");
+            super.onTaskRemoved(rootIntent);
+            return;
+        }
+
+        Log.i(TAG, "Task removed; radar disabled or unlicensed, stopping foreground service");
+        runtimePrefs.edit().putBoolean(KEY_ENABLED, false).apply();
         stopForeground(true);
         stopSelf();
         super.onTaskRemoved(rootIntent);

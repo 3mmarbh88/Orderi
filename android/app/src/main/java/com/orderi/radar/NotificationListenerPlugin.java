@@ -47,6 +47,7 @@ public class NotificationListenerPlugin extends Plugin {
             obj.put("groupName", intent.getStringExtra("group_name"));
             obj.put("passengerCount", intent.getIntExtra("passenger_count", 0));
             obj.put("isPassenger", intent.getBooleanExtra("is_passenger", false));
+            obj.put("quickAction", intent.getStringExtra("quick_action"));
 
             if (instance != null) {
                 instance.notifyListeners("openOrderDetail", obj);
@@ -122,68 +123,35 @@ public class NotificationListenerPlugin extends Plugin {
         try {
             String orderId = call.getString("orderId", "").trim();
             if (orderId.isEmpty()) { call.reject("Missing orderId"); return; }
-            Context context = getContext();
-            android.app.NotificationManager manager = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager == null) { call.reject("Notification manager unavailable"); return; }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                android.app.NotificationChannel channel = new android.app.NotificationChannel(
-                    "orderi_radar_orders", "Orderi Radar Orders", android.app.NotificationManager.IMPORTANCE_HIGH);
-                channel.setDescription("Only orders accepted into Orderi Radar");
-                channel.enableVibration(true);
-                manager.createNotificationChannel(channel);
-            }
-            int notificationId = orderId.hashCode() & 0x7fffffff;
-            if (notificationId == 0) notificationId = 1;
-            Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-            android.app.PendingIntent contentIntent = null;
-            if (launch != null) {
-                launch.setAction(Intent.ACTION_VIEW);
-                launch.setData(android.net.Uri.parse("orderi://order/" + android.net.Uri.encode(orderId)));
-                launch.putExtra("order_id", orderId);
-                launch.putExtra("from_area", call.getString("from", ""));
-                launch.putExtra("to_area", call.getString("to", ""));
-                launch.putExtra("price", call.getDouble("price", 0.0).doubleValue());
-                launch.putExtra("raw_text", call.getString("rawText", ""));
-                launch.putExtra("group_name", call.getString("groupName", ""));
-                launch.putExtra("sender_name", call.getString("senderName", ""));
-                launch.putExtra("sender_phone", call.getString("senderPhone", ""));
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                contentIntent = android.app.PendingIntent.getActivity(context, notificationId, launch,
-                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M
-                        ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
-                        : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-            }
-            Intent delete = new Intent(context, OrderiOrderNotificationDismissReceiver.class);
-            delete.setAction(OrderiOrderNotificationDismissReceiver.ACTION_DISMISSED);
-            delete.putExtra("order_id", orderId);
-            android.app.PendingIntent deleteIntent = android.app.PendingIntent.getBroadcast(context, notificationId, delete,
-                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M
-                    ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
-                    : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+
             String from = call.getString("from", "غير محدد");
             String to = call.getString("to", "غير محدد");
-            String price = call.getString("priceDisplay", "");
-            String routeText = from + " ← " + to + (price.isEmpty() ? "" : " " + price.replace(" د.ب", " دينار"));
-            String body = routeText;
-            android.app.Notification.Builder builder = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
-                ? new android.app.Notification.Builder(context, "orderi_radar_orders")
-                : new android.app.Notification.Builder(context);
-            builder.setSmallIcon(com.orderi.radar.R.drawable.orderi_notification_icon)
-                .setContentTitle(routeText)
-                .setContentText(routeText)
-                .setStyle(new android.app.Notification.BigTextStyle().bigText(body))
-                .setAutoCancel(true).setDeleteIntent(deleteIntent)
-                .setCategory(android.app.Notification.CATEGORY_MESSAGE)
-                .setPriority(android.app.Notification.PRIORITY_HIGH)
-                .setDefaults(android.app.Notification.DEFAULT_ALL);
-            if (contentIntent != null) builder.setContentIntent(contentIntent);
-            manager.notify(notificationId, builder.build());
-            android.content.SharedPreferences prefs = context.getSharedPreferences("orderi_radar_notification_ids", Context.MODE_PRIVATE);
-            JSONArray ids = new JSONArray(prefs.getString("ids", "[]"));
-            boolean found = false;
-            for (int i = 0; i < ids.length(); i++) if (orderId.equals(ids.optString(i))) found = true;
-            if (!found) ids.put(orderId);
-            prefs.edit().putString("ids", ids.toString()).apply();
+            double price = call.getDouble("price", 0.0);
+            String priceDisplay = call.getString("priceDisplay", "");
+            String rawText = call.getString("rawText", "");
+            String groupName = call.getString("groupName", "");
+            String senderName = call.getString("senderName", "");
+            String senderPhone = call.getString("senderPhone", "");
+            boolean isGroup = call.getBoolean("isGroup", !groupName.trim().isEmpty());
+            boolean isPassenger = call.getBoolean("isPassenger", false);
+            int passengerCount = call.getInt("passengerCount", 0);
+
+            WhatsAppStyleOrderNotifier.showOrderHeadsUp(
+                    getContext(),
+                    orderId,
+                    from,
+                    to,
+                    price,
+                    priceDisplay,
+                    rawText,
+                    groupName,
+                    senderName,
+                    senderPhone,
+                    isGroup,
+                    isPassenger,
+                    passengerCount,
+                    System.currentTimeMillis()
+            );
             call.resolve();
         } catch (Exception e) { call.reject("Could not show Radar order notification", e); }
     }
@@ -1188,6 +1156,10 @@ public class NotificationListenerPlugin extends Plugin {
             double driverLon = call.getDouble("driverLon", 0.0);
             boolean blockPassenger = call.getBoolean("blockPassenger", true);
             boolean notificationsEnabled = call.getBoolean("notificationsEnabled", true);
+            boolean allJoinedGroupsMode = call.getBoolean("allJoinedGroupsMode", true);
+            boolean excludeMyOwnAds = call.getBoolean("excludeMyOwnAds", true);
+            String ownPhone = call.getString("ownPhone", "");
+            JSArray selectedGroups = call.getArray("selectedGroups");
 
             android.content.SharedPreferences.Editor editor = getContext()
                     .getSharedPreferences("orderi_filter_settings", Context.MODE_PRIVATE).edit();
@@ -1198,6 +1170,12 @@ public class NotificationListenerPlugin extends Plugin {
             editor.putFloat("driver_lon", (float) driverLon);
             editor.putBoolean("block_passenger", blockPassenger);
             editor.putBoolean("notifications_enabled", notificationsEnabled);
+            editor.putBoolean("all_joined_groups_mode", allJoinedGroupsMode);
+            editor.putBoolean("exclude_my_own_ads", excludeMyOwnAds);
+            editor.putString("own_phone", ownPhone == null ? "" : ownPhone);
+            if (selectedGroups != null) {
+                editor.putString("selected_groups", selectedGroups.toString());
+            }
             editor.apply();
             call.resolve();
         } catch (Exception e) {

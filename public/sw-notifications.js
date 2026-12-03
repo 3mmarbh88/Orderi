@@ -5,23 +5,27 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const orderId = event.notification.data?.orderId;
   const order = event.notification.data?.order;
-  const targetUrl = orderId ? `/?orderId=${encodeURIComponent(orderId)}` : '/';
+  const quickAction = event.action === 'accept_order' ? 'accept' : 'open';
+  const targetUrl = orderId
+    ? `/?orderId=${encodeURIComponent(orderId)}&action=${encodeURIComponent(quickAction)}`
+    : '/';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // 1. If an existing Orderi window/tab is open, focus it and tell it to open the order
+      // 1. If an existing Orderi window/tab is open, focus it and tell it to open/accept the order
       for (const client of clientList) {
         if ('focus' in client) {
           client.focus();
           client.postMessage({ 
             type: 'ORDERI_OPEN_ORDER', 
             orderId, 
-            order 
+            order,
+            quickAction
           });
           return;
         }
       }
-      // 2. If no window is open, launch a new window with the order query parameter
+      // 2. If no window is open (app closed), launch a new window with the order & action query params
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }

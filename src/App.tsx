@@ -356,6 +356,7 @@ function OrderiApp({
 
   // Real-time Heads-up Notification Banner
   const [headsUpOrder, setHeadsUpOrder] = useState<ParsedOrder | null>(null);
+  const [pendingQuickAcceptOrder, setPendingQuickAcceptOrder] = useState<ParsedOrder | null>(null);
 
   // Quick WhatsApp Ad Paste & Diagnostic Modal
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
@@ -955,10 +956,14 @@ function OrderiApp({
           driverLon: driverLocation?.longitude,
           blockPassenger: filter.blockPassengerDeliveries !== false,
           notificationsEnabled: (filter.notificationsEnabled !== false) && (filter.backgroundNotificationsEnabled !== false),
+          allJoinedGroupsMode: filter.allJoinedGroupsMode !== false,
+          selectedGroups: filter.selectedGroups || [],
+          excludeMyOwnAds: filter.excludeMyOwnAds !== false,
+          ownPhone: currentUser?.phone || '',
         }).catch(() => {});
       }
     } catch {}
-  }, [filter, driverLocation]);
+  }, [filter, driverLocation, currentUser?.phone]);
 
   useEffect(() => {
     try {
@@ -1411,28 +1416,6 @@ function OrderiApp({
       } catch {}
       return nextList;
     });
-
-    // Phone alerts are created only after the order has passed parsing, filters,
-    // and deduplication and is being inserted into Radar (respecting blocking rules).
-    if (!isInitialBatch && isNativeAndroid() && filterRef.current.notificationsEnabled !== false &&
-        (filterRef.current.backgroundNotificationsEnabled ?? true)) {
-      const isPassengerBlocked = (newOrder.passengerDetection?.level === 'confirmed_passenger' || newOrder.passengerDetection?.level === 'suspicious_passenger') && filterRef.current.blockPassengerDeliveries !== false;
-      const isNonMatchingBlocked = filterRef.current.ignoreNonMatching && newOrder.match.score < 80 && newOrder.contactStatus !== 'vip';
-      const isOwnAdBlocked = (newOrder.isOwnAd || (newOrder as any).isFromMe) && filterRef.current.excludeMyOwnAds !== false;
-
-      if (!isPassengerBlocked && !isNonMatchingBlocked && !isOwnAdBlocked) {
-        void OrderiNotificationListener.showOrderNotification({
-          orderId: newOrder.id,
-          from: newOrder.from || 'غير محدد',
-          to: newOrder.to || 'غير محدد',
-          price: newOrder.price || 0,
-          priceDisplay: (!newOrder.price || newOrder.price <= 0 || newOrder.isPriceUnspecified)
-            ? ''
-            : `${Number.isInteger(newOrder.price) ? newOrder.price : Number(newOrder.price.toFixed(1))} دينار`,
-          rawText: newOrder.rawText || '',
-        }).catch((error) => console.warn('[Orderi] Could not show accepted Radar order notification:', error));
-      }
-    }
   };
 
   // Keep phone notifications aligned with the exact order IDs currently in Radar.
@@ -1930,9 +1913,11 @@ function OrderiApp({
           if (!data) return;
           setActiveTab('radar');
           const orderId = data.orderId;
+          const isQuickAccept = data.quickAction === 'accept';
           const existing = ordersRef.current.find((o) => o.id === orderId);
           if (existing) {
             setFocusedOrder(existing);
+            if (isQuickAccept) setPendingQuickAcceptOrder(existing);
           } else if (data.rawText || data.from) {
             const rawFrom = data.from || 'البحرين';
             const rawTo = data.to || 'حسب طلب الزبون 📍';
@@ -1969,6 +1954,7 @@ function OrderiApp({
             };
             setOrders((prev) => [newOrderFromNotif, ...prev.filter(o => o.id !== newOrderFromNotif.id).slice(0, 39)]);
             setFocusedOrder(newOrderFromNotif);
+            if (isQuickAccept && !isPassenger) setPendingQuickAcceptOrder(newOrderFromNotif);
           }
         });
 
@@ -1978,9 +1964,11 @@ function OrderiApp({
           if (clicked?.order && !removed) {
             setActiveTab('radar');
             const data = clicked.order;
+            const isQuickAccept = data.quickAction === 'accept';
             const existing = ordersRef.current.find((o) => o.id === data.orderId);
             if (existing) {
               setFocusedOrder(existing);
+              if (isQuickAccept) setPendingQuickAcceptOrder(existing);
             } else if (data.rawText || data.from) {
               const rawFrom = data.from || 'البحرين';
               const rawTo = data.to || 'حسب طلب الزبون 📍';
@@ -2017,6 +2005,7 @@ function OrderiApp({
               };
               setOrders((prev) => [newOrderFromNotif, ...prev.filter(o => o.id !== newOrderFromNotif.id).slice(0, 39)]);
               setFocusedOrder(newOrderFromNotif);
+              if (isQuickAccept && !isPassenger) setPendingQuickAcceptOrder(newOrderFromNotif);
             }
           }
         }
@@ -2430,10 +2419,12 @@ function OrderiApp({
       const detail = e.detail;
       if (!detail) return;
       setActiveTab('radar');
+      const isQuickAccept = detail.quickAction === 'accept';
       const order = detail.order || ordersRef.current.find((o) => o.id === detail.orderId);
       if (order) {
         setFocusedOrder(order);
         setIsSpiderModalOpen(false);
+        if (isQuickAccept) setPendingQuickAcceptOrder(order);
       } else if (detail.orderId) {
         // Look up in persisted real orders storage
         let storedOrder: ParsedOrder | undefined;
@@ -2448,37 +2439,46 @@ function OrderiApp({
         if (storedOrder) {
           setFocusedOrder(storedOrder);
           setIsSpiderModalOpen(false);
+          if (isQuickAccept) setPendingQuickAcceptOrder(storedOrder);
         } else {
           // Fallback placeholder with the id if order object was minimal
-          setFocusedOrder({
+          const fallbackFrom = detail.from || 'البحرين';
+          const fallbackTo = detail.to || 'حسب طلب الزبون 📍';
+          const fallbackPrice = detail.price || 0;
+          const fallbackOrder: ParsedOrder = {
             id: detail.orderId,
-            from: detail.from || 'البحرين',
-            to: detail.to || 'حسب طلب الزبون 📍',
-            price: detail.price || 0,
-            isPriceUnspecified: !detail.price || detail.price <= 0,
+            from: fallbackFrom,
+            to: fallbackTo,
+            price: fallbackPrice,
+            isPriceUnspecified: !fallbackPrice || fallbackPrice <= 0,
             rawText: detail.rawText || '',
-            groupName: 'واتساب',
+            groupName: detail.groupName || 'واتساب',
             senderName: detail.senderName || 'معلن واتساب',
+            senderPhone: detail.senderPhone ? normalizeBahrainPhone(String(detail.senderPhone)) : '',
             receivedAt: new Date(),
             confidence: 90,
+            match: evaluateOrderMatch(fallbackFrom, fallbackTo, fallbackPrice, filterRef.current, driverLocationRef.current),
             type: 'طلب واتساب',
             notes: '',
             status: 'pending',
-          });
+          };
+          setFocusedOrder(fallbackOrder);
           setIsSpiderModalOpen(false);
+          if (isQuickAccept) setPendingQuickAcceptOrder(fallbackOrder);
         }
       }
     };
 
     window.addEventListener('orderi:open_order_detail', handleOpenOrderDetailEvent);
 
-    // Deep link from URL params (?orderId=...)
+    // Deep link from URL params (?orderId=...&action=accept)
     const checkDeepLink = () => {
       try {
         const params = new URLSearchParams(window.location.search);
         const urlOrderId = params.get('orderId');
+        const urlAction = params.get('action');
         if (urlOrderId) {
-          handleOpenOrderDetailEvent({ detail: { orderId: urlOrderId } });
+          handleOpenOrderDetailEvent({ detail: { orderId: urlOrderId, quickAction: urlAction || 'open' } });
         }
       } catch {}
     };
@@ -2490,7 +2490,9 @@ function OrderiApp({
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       swMsgHandler = (e: MessageEvent) => {
         if (e.data?.type === 'ORDERI_OPEN_ORDER') {
-          handleOpenOrderDetailEvent({ detail: { orderId: e.data.orderId, order: e.data.order } });
+          handleOpenOrderDetailEvent({
+            detail: { orderId: e.data.orderId, order: e.data.order, quickAction: e.data.quickAction || 'open' },
+          });
         }
       };
       navigator.serviceWorker.addEventListener('message', swMsgHandler);
@@ -2803,7 +2805,11 @@ function OrderiApp({
         driverLat: loc?.latitude || 0,
         driverLon: loc?.longitude || 0,
         blockPassenger: f.blockPassengerDeliveries !== false,
-        notificationsEnabled: f.notificationsEnabled !== false,
+        notificationsEnabled: (f.notificationsEnabled !== false) && (f.backgroundNotificationsEnabled !== false),
+        allJoinedGroupsMode: f.allJoinedGroupsMode !== false,
+        selectedGroups: f.selectedGroups || [],
+        excludeMyOwnAds: f.excludeMyOwnAds !== false,
+        ownPhone: currentUser?.phone || '',
       }).catch(() => {});
     }
   };
@@ -3335,6 +3341,14 @@ function OrderiApp({
       showToast('تعذر إرسال رسالة القبول؛ بقي الطلب في الرادار ولم يتم تسجيله كمقبول.');
     }
   };
+
+  // Trigger quick acceptance when user taps "قبول الطلب ✓" directly on a WhatsApp-style heads-up notification
+  useEffect(() => {
+    if (!pendingQuickAcceptOrder) return;
+    const target = pendingQuickAcceptOrder;
+    setPendingQuickAcceptOrder(null);
+    void handleAcceptOrder(target);
+  }, [pendingQuickAcceptOrder]);
 
   // Ignore / Dismiss Order - مسح الطلب من البرنامج وعمل علامة مقروء (تمت قراءتها ✓✓) في الواتساب
   const handleIgnoreOrder = async (orderId: string) => {
@@ -4006,9 +4020,6 @@ function OrderiApp({
 
                     <div className="space-y-1">
                       <h3 className="text-base font-black text-slate-900">الرادار نشط وجاهز للعمل اللحظي 📡🟢</h3>
-                      <p className="text-xs text-slate-500 leading-relaxed">
-                        يراقب قروبات الواتساب وإشعارات الهاتف بشكل فوري وبانتظار ورود طلبات جديدة.
-                      </p>
                     </div>
 
                   </div>
