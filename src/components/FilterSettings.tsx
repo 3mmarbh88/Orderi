@@ -134,16 +134,30 @@ export function FilterSettings({
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(getNotificationPermission());
   const [showNotifGuideModal, setShowNotifGuideModal] = useState<boolean>(false);
   const [vibratingPatternId, setVibratingPatternId] = useState<VibrationPatternId | 'current' | null>(null);
+  const vibrationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleTestVibration = (patternId?: VibrationPatternId, intensity?: number) => {
     const targetPattern = patternId || localFilter.vibrationPattern || 'standard';
     const targetIntensity = intensity ?? localFilter.vibrationIntensity ?? 2;
+    if (vibrationTimeoutRef.current) {
+      clearTimeout(vibrationTimeoutRef.current);
+      vibrationTimeoutRef.current = null;
+    }
     setVibratingPatternId(patternId ? patternId : 'current');
     const durMs = triggerCustomVibration(targetPattern, targetIntensity);
-    setTimeout(() => {
+    vibrationTimeoutRef.current = setTimeout(() => {
       setVibratingPatternId(null);
-    }, Math.max(durMs, 600));
+      vibrationTimeoutRef.current = null;
+    }, Math.max(durMs + 150, 700));
   };
+
+  useEffect(() => {
+    return () => {
+      if (vibrationTimeoutRef.current) {
+        clearTimeout(vibrationTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Sync with parent filter prop when it changes
   useEffect(() => {
@@ -788,9 +802,6 @@ export function FilterSettings({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
                   <h4 className="text-sm font-black text-slate-900">إدارة قروبات الواتساب المراقبة:</h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    القروبات والمحادثات التي أنت منضم إليها في تطبيق الواتساب على هاتفك ويقوم الرادار بمراقبتها
-                  </p>
                 </div>
 
                 {/* Quick status pill */}
@@ -1378,35 +1389,26 @@ export function FilterSettings({
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {/* Red State */}
-                  <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 space-y-2">
+                  <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200">
                     <div className="flex items-center gap-1.5 font-black text-xs text-red-800">
                       <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block shrink-0" />
                       <span>🔴 أحمر: نقل أشخاص مؤكد</span>
                     </div>
-                    <div className="text-[10px] bg-red-100 text-red-900 p-2 rounded-xl font-bold">
-                      🛡️ الإجراء: يظهر بالرادار مع تحذير أحمر بارز، مع إبقاء زر القبول متاحاً مع التحذير.
-                    </div>
                   </div>
 
                   {/* Yellow State */}
-                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200">
                     <div className="flex items-center gap-1.5 font-black text-xs text-amber-800">
                       <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block shrink-0" />
                       <span>🟡 أصفر: احتمال نقل أشخاص</span>
                     </div>
-                    <div className="text-[10px] bg-amber-100 text-amber-950 p-2 rounded-xl font-bold">
-                      🔍 الإجراء: يتطلب مراجعة يدوية وتأكيد أنها بضاعة قبل السماح بالقبول.
-                    </div>
                   </div>
 
                   {/* Green State */}
-                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
                     <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block shrink-0" />
                       <span>🟢 أخضر: توصيل بضائع معتمد</span>
-                    </div>
-                    <div className="text-[10px] bg-emerald-100 text-emerald-900 p-2 rounded-xl font-bold">
-                      ⚡ الإجراء: يظهر كطلب عادي ويسمح بالقبول الفوري السريع بنقرة واحدة.
                     </div>
                   </div>
                 </div>
@@ -1607,7 +1609,6 @@ export function FilterSettings({
               </div>
               <div>
                 <span className="text-xs font-black text-rose-950 block">مفتاح إلغاء غير المطابق تلقائياً (&lt; 80%)</span>
-                <span className="text-[11px] text-rose-800/80">إخفاء واستبعاد جميع الطلبات غير المطابقة (بما فيها نقل الأشخاص والركاب) عند تفعيل هذا المفتاح</span>
               </div>
             </div>
 
@@ -1808,7 +1809,6 @@ export function FilterSettings({
                   {localFilter.vibrationEnabled !== false ? 'مفعّل (ON) 📳' : 'معطّل (OFF) 🔕'}
                 </span>
               </div>
-              <p className="text-[11px] text-indigo-900/70 mt-0.5">تخصيص قوة ونمط اهتزاز هاتفك عند رصد الطلبات على حامل السيارة</p>
             </div>
 
             {/* ON / OFF Switch Buttons + Test Button */}

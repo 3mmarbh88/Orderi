@@ -156,7 +156,7 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 ${
               ambiguousAction === 'flag'
                 ? 'bg-white border-amber-400 ring-2 ring-amber-400/20 shadow-xs'
                 : 'bg-white/60 border-amber-200 hover:bg-white'
@@ -166,17 +166,14 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
                 name="closureAmbiguousAction"
                 checked={ambiguousAction === 'flag'}
                 onChange={() => handleToggleAmbiguous('flag')}
-                className="mt-0.5 text-amber-600"
+                className="text-amber-600"
               />
               <div className="text-xs">
                 <span className="font-black text-slate-900 block">⚠️ شارة اشتباه صفراء (موصى به)</span>
-                <span className="text-[10px] text-slate-500 mt-0.5 block leading-relaxed">
-                  يبقى الطلب متاحاً مع تنبيهك بأنه قد يكون محجوزاً دون حذفه تلقائياً بالخطأ.
-                </span>
               </div>
             </label>
 
-            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 ${
               ambiguousAction === 'ignore'
                 ? 'bg-white border-blue-400 ring-2 ring-blue-400/20 shadow-xs'
                 : 'bg-white/60 border-amber-200 hover:bg-white'
@@ -186,7 +183,7 @@ export const ClosureHunterCard: React.FC<ClosureHunterCardProps> = ({
                 name="closureAmbiguousAction"
                 checked={ambiguousAction === 'ignore'}
                 onChange={() => handleToggleAmbiguous('ignore')}
-                className="mt-0.5 text-blue-600"
+                className="text-blue-600"
               />
               <div className="text-xs">
                 <span className="font-black text-slate-900 block">↻ تجاهل وإبقاء الطلب نشطاً</span>

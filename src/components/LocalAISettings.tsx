@@ -16,7 +16,6 @@ import {
   DEFAULT_LOCAL_AI_CONFIG
 } from '../utils/localAiOrderParser';
 import { 
-  HERE_WE_GO_BAHRAIN_PLACES, 
   findHereWeGoPlaceInText 
 } from '../data/hereWeGoBahrainMap';
 import { detectPassengerDelivery } from '../utils/passengerClassifier';
@@ -154,9 +153,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
                 <span>{modelStatus?.status === 'ready' ? 'Gemma جاهز بعد اختبار فعلي' : modelStatus?.status === 'loading' ? 'جارٍ التحقق' : 'Gemma غير متحقق من جاهزيته'}</span>
               </span>
             </div>
-            <p className="text-xs text-white/90 mt-0.5 leading-relaxed">
-              Gemma يحتاج إلى استيراد ملف النموذج واجتياز اختبار استدلال حقيقي؛ قواعد البحرين المحلية تعمل بصورة مستقلة.
-            </p>
           </div>
         </div>
 
@@ -205,7 +201,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
             <Cpu className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <span>Gemma 3 1B INT4</span>
           </div>
-          <p className="text-[10px] text-slate-500">{modelStatus?.detail || 'يتطلب استيراد النموذج والتحقق من جاهزية الاستدلال'}</p>
         </div>
 
         {/* Pillar 2: HERE WeGo Maps */}
@@ -218,7 +213,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
             <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
             <span>HERE WeGo البحرين</span>
           </div>
-          <p className="text-[10px] text-indigo-700 font-semibold">{HERE_WE_GO_BAHRAIN_PLACES.length}+ معلماً ومجمعاً تجارياً مدمجاً</p>
         </div>
 
         {/* Pillar 3: Passenger Safety Shield */}
@@ -231,7 +225,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>رادار كشف الركاب</span>
           </div>
-          <p className="text-[10px] text-slate-500">28 نمطاً لمنع طلبات نقل الركاب</p>
         </div>
 
         {/* Pillar 4: Cloud Gemini 3.8 Flash */}
@@ -244,7 +237,6 @@ export const LocalAISettings: React.FC<LocalAISettingsProps> = ({
             <CloudLightning className="w-3.5 h-3.5 text-violet-600 shrink-0" />
             <span>Gemini 3.8 Flash</span>
           </div>
-          <p className="text-[10px] text-slate-500">مسار احتياطي للرسائل الصوتية والمعقدة</p>
         </div>
       </div>
 

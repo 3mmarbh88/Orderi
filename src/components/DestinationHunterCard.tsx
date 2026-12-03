@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { OrderFilter, HuntedDestinationLog, ParsedOrder } from '../types';
 import { 
-  POPULAR_BAHRAIN_DELIVERY_AREAS, 
   checkOrderDestinationHunt,
   getStoredHuntedDestinationLogs,
   clearHuntedDestinationLogs 
@@ -211,32 +210,6 @@ export const DestinationHunterCard: React.FC<DestinationHunterCardProps> = ({
                 </span>
               ))
             )}
-          </div>
-
-          {/* Quick Suggestions for Delivery */}
-          <div>
-            <span className="text-[10px] text-purple-800/80 font-bold block mb-1.5">
-              مقترحات سريعة:
-            </span>
-            <div className="flex flex-wrap gap-1">
-              {POPULAR_BAHRAIN_DELIVERY_AREAS.map((area) => {
-                const isSelected = desiredDelivery.includes(area);
-                return (
-                  <button
-                    key={area}
-                    type="button"
-                    onClick={() => isSelected ? handleRemoveDelivery(area) : handleAddDelivery(area)}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all ${
-                      isSelected
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
-                        : 'bg-white text-purple-800 border-purple-200 hover:bg-purple-100/60'
-                    }`}
-                  >
-                    {isSelected ? `✓ ${area}` : `+ ${area}`}
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
 

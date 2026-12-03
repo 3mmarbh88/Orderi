@@ -1,4 +1,5 @@
 import { AlertToneId, VibrationPatternId } from '../types';
+import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 
 /**
@@ -431,54 +432,103 @@ export function playExcellentAlertSound(volume: number = 85) {
   }
 }
 
+let activeVibrationTimers: ReturnType<typeof setTimeout>[] = [];
+let activeHapticNodes: AudioNode[] = [];
+
+function stopActiveVibrationFeedback() {
+  activeVibrationTimers.forEach((timerId) => clearTimeout(timerId));
+  activeVibrationTimers = [];
+  activeHapticNodes.forEach((node) => {
+    try {
+      if ('stop' in node && typeof (node as OscillatorNode).stop === 'function') {
+        (node as OscillatorNode).stop();
+      }
+      node.disconnect();
+    } catch {}
+  });
+  activeHapticNodes = [];
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(0);
+    }
+  } catch {}
+}
+
 /**
- * Synthesizes a tactile acoustic motor vibration sound (low frequency 54Hz buzz pulse)
- * Matches real phone vibration motors so the user can feel/hear the vibration even
- * in browsers, iframes, iOS Safari, or desktops where physical motor is unavailable or restricted.
+ * Synthesizes a clearly audible tactile ERM motor vibration buzz (130-165Hz fundamental +
+ * harmonic overtone + 28Hz tremor) that plays reliably through phone/laptop speakers even
+ * in browsers, iframes, iOS Safari, or desktops where a physical motor is unavailable or restricted.
  */
 export function playHapticFeedbackTone(durations: number[], intensity = 2) {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
 
-    const baseFreq = intensity === 1 ? 72 : intensity === 3 ? 48 : 58;
-    const gainLevel = intensity === 1 ? 0.2 : intensity === 3 ? 0.6 : 0.4;
-    const startTime = ctx.currentTime;
-    let accumulatedTime = startTime;
+    const schedulePulses = () => {
+      const baseFreq = intensity === 1 ? 160 : intensity === 3 ? 120 : 140;
+      const gainLevel = intensity === 1 ? 0.22 : intensity === 3 ? 0.55 : 0.38;
+      const startTime = ctx.currentTime + 0.01;
+      let accumulatedTime = startTime;
 
-    durations.forEach((durMs, idx) => {
-      const durSec = Math.max(0.04, durMs / 1000);
-      const isVibratePulse = idx % 2 === 0;
+      durations.forEach((durMs, idx) => {
+        const durSec = Math.max(0.04, durMs / 1000);
+        const isVibratePulse = idx % 2 === 0;
 
-      if (isVibratePulse) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
+        if (isVibratePulse) {
+          const osc = ctx.createOscillator();
+          const harmonicOsc = ctx.createOscillator();
+          const lfo = ctx.createOscillator();
+          const lfoGain = ctx.createGain();
+          const filter = ctx.createBiquadFilter();
+          const gain = ctx.createGain();
 
-        // Create deep resonant vibration buzz
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(baseFreq, accumulatedTime);
-        osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.92, accumulatedTime + durSec);
+          // Audible motor fundamental + warm 2x overtone so phone/laptop speakers reproduce it clearly
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(baseFreq, accumulatedTime);
+          osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.94, accumulatedTime + durSec);
 
-        // Lowpass filter to muffle the sawtooth into a low ERM motor vibration hum
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(140, accumulatedTime);
+          harmonicOsc.type = 'triangle';
+          harmonicOsc.frequency.setValueAtTime(baseFreq * 2, accumulatedTime);
 
-        gain.gain.setValueAtTime(0.01, accumulatedTime);
-        gain.gain.linearRampToValueAtTime(gainLevel, accumulatedTime + 0.02);
-        gain.gain.setValueAtTime(gainLevel, accumulatedTime + Math.max(0.02, durSec - 0.03));
-        gain.gain.linearRampToValueAtTime(0.001, accumulatedTime + durSec);
+          // 28Hz motor spin tremor modulation
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(28, accumulatedTime);
+          lfoGain.gain.setValueAtTime(gainLevel * 0.35, accumulatedTime);
 
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(ctx.destination);
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(520, accumulatedTime);
 
-        osc.start(accumulatedTime);
-        osc.stop(accumulatedTime + durSec + 0.05);
-      }
+          gain.gain.setValueAtTime(0.001, accumulatedTime);
+          gain.gain.linearRampToValueAtTime(gainLevel, accumulatedTime + 0.015);
+          gain.gain.setValueAtTime(gainLevel, accumulatedTime + Math.max(0.015, durSec - 0.02));
+          gain.gain.linearRampToValueAtTime(0.001, accumulatedTime + durSec);
 
-      accumulatedTime += durSec;
-    });
+          osc.connect(filter);
+          harmonicOsc.connect(filter);
+          filter.connect(gain);
+          lfo.connect(lfoGain);
+          lfoGain.connect(gain.gain);
+          gain.connect(ctx.destination);
+
+          osc.start(accumulatedTime);
+          harmonicOsc.start(accumulatedTime);
+          lfo.start(accumulatedTime);
+          osc.stop(accumulatedTime + durSec + 0.03);
+          harmonicOsc.stop(accumulatedTime + durSec + 0.03);
+          lfo.stop(accumulatedTime + durSec + 0.03);
+
+          activeHapticNodes.push(osc, harmonicOsc, lfo, lfoGain, filter, gain);
+        }
+
+        accumulatedTime += durSec;
+      });
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(schedulePulses).catch(() => {});
+    } else {
+      schedulePulses();
+    }
   } catch (err) {
     console.warn('[Orderi] Haptic sound audio error:', err);
   }
@@ -487,9 +537,9 @@ export function playHapticFeedbackTone(durations: number[], intensity = 2) {
 /**
  * Trigger vibration pattern with user selected intensity and pattern
  * Multi-tiered engine:
- * 1. Capacitor Native Haptics on Android
+ * 1. Capacitor Native Haptics on Android (plays every pulse in the pattern)
  * 2. Web Vibration API (navigator.vibrate)
- * 3. Tactile sub-bass motor resonance audio buzz (works 100% on all browsers/iframes/iOS/desktops)
+ * 3. Tactile acoustic motor resonance buzz (works 100% on all browsers/iframes/iOS/desktops)
  * Returns the total duration in milliseconds
  */
 export function triggerCustomVibration(
@@ -500,36 +550,58 @@ export function triggerCustomVibration(
   const preset = VIBRATION_PRESETS.find((p) => p.id === pattern) || VIBRATION_PRESETS[0];
   const durations = isExcellent ? [150, 80, 200, 80, 280] : preset.durations;
 
-  const multiplier = intensity === 1 ? 0.6 : intensity === 3 ? 1.4 : 1.0;
+  const multiplier = intensity === 1 ? 0.65 : intensity === 3 ? 1.4 : 1.0;
   const scaledDurations = durations.map((dur, index) => {
     return index % 2 === 0 ? Math.round(dur * multiplier) : dur;
   });
 
   const totalDurationMs = scaledDurations.reduce((acc, curr) => acc + curr, 0);
 
-  // 1. Capacitor Native Haptics for Android
-  try {
-    if (pattern === 'subtle') {
-      Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
-    } else if (pattern === 'heavy' || intensity === 3) {
-      Haptics.impact({ style: ImpactStyle.Heavy }).catch(() => {});
-    } else if (isExcellent || pattern === 'urgent') {
-      Haptics.notification({ type: NotificationType.Success }).catch(() => {});
-    } else {
-      Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {});
-    }
-    // Also trigger native pattern vibration
-    Haptics.vibrate({ duration: scaledDurations[0] || 200 }).catch(() => {});
-  } catch {}
+  // Stop any previous test sequence cleanly before starting the new pattern
+  stopActiveVibrationFeedback();
 
-  // 2. Standard Web Vibration API
+  // 1. Capacitor Native Haptics for Android/iOS (schedule full multi-pulse sequence)
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const impactStyle =
+        pattern === 'subtle' || intensity === 1
+          ? ImpactStyle.Light
+          : pattern === 'heavy' || intensity === 3
+          ? ImpactStyle.Heavy
+          : ImpactStyle.Medium;
+
+      let offsetMs = 0;
+      scaledDurations.forEach((durMs, index) => {
+        if (index % 2 === 0) {
+          const runPulse = () => {
+            if (isExcellent || pattern === 'urgent') {
+              Haptics.notification({ type: NotificationType.Success }).catch(() => {});
+            } else {
+              Haptics.impact({ style: impactStyle }).catch(() => {});
+            }
+            Haptics.vibrate({ duration: Math.max(40, durMs) }).catch(() => {});
+          };
+
+          if (offsetMs === 0) {
+            runPulse();
+          } else {
+            const timerId = setTimeout(runPulse, offsetMs);
+            activeVibrationTimers.push(timerId);
+          }
+        }
+        offsetMs += durMs;
+      });
+    } catch {}
+  }
+
+  // 2. Standard Web Vibration API (Android Chrome / supported mobile browsers)
   try {
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(scaledDurations);
     }
   } catch {}
 
-  // 3. Tactile Acoustic Motor Resonance Buzz (Ensures 100% feedback across all devices & iframes)
+  // 3. Tactile Acoustic Motor Resonance Buzz (Ensures immediate audible feedback across all devices & iframes)
   playHapticFeedbackTone(scaledDurations, intensity);
 
   return totalDurationMs;
