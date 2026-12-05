@@ -3067,7 +3067,6 @@ function OrderiApp({
       if (focusedOrder?.id === orderId) {
         setFocusedOrder(null);
       }
-      setHeadsUpOrder((current) => current?.id === orderId ? null : current);
 
       // 4. Clean order from localStorage persistent stores
       try {
