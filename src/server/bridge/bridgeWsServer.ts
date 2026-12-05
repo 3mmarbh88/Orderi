@@ -42,11 +42,14 @@ export class BridgeWsHub {
           return;
         }
 
+        const afterRaw = Number(reqUrl.searchParams.get('after') || 0);
+        const afterTimestamp = Number.isFinite(afterRaw) && afterRaw > 0 ? afterRaw : 0;
+
         this.wss.handleUpgrade(request, socket, head, (ws) => {
           const authedWs = ws as AuthedSocket;
           authedWs.userId = verified.userId;
           authedWs.isAlive = true;
-          this.registerClient(verified.userId!, authedWs, supervisor);
+          this.registerClient(verified.userId!, authedWs, supervisor, afterTimestamp);
         });
       } catch {
         socket.destroy();
@@ -70,12 +73,14 @@ export class BridgeWsHub {
         }
       }
     }, 25_000);
+    (this.heartbeatInterval as any).unref?.();
   }
 
   private registerClient(
     userId: string,
     ws: AuthedSocket,
-    supervisor: WhatsAppBridgeSupervisor
+    supervisor: WhatsAppBridgeSupervisor,
+    afterTimestamp = 0
   ): void {
     let set = this.clientsByUser.get(userId);
     if (!set) {
@@ -88,6 +93,18 @@ export class BridgeWsHub {
       ws.isAlive = true;
     });
 
+    ws.on('message', (rawData) => {
+      ws.isAlive = true;
+      try {
+        const parsed = JSON.parse(String(rawData || '{}'));
+        if (parsed?.type === 'PING') {
+          this.sendJson(ws, { type: 'PONG', serverTime: Date.now() });
+        }
+      } catch {
+        // Ignore malformed client frames
+      }
+    });
+
     ws.on('close', () => {
       set?.delete(ws);
       if (set && set.size === 0) {
@@ -95,9 +112,11 @@ export class BridgeWsHub {
       }
     });
 
-    // Initial state snapshot on connect
+    // Initial state snapshot on connect + exact missed messages catch-up
     const status = supervisor.getStatus(userId);
-    const missedMessages = supervisor.getRecentGroupMessages(userId, Date.now() - 2 * 3600 * 1000);
+    const sixHoursAgo = Date.now() - 6 * 3600 * 1000;
+    const since = afterTimestamp > 0 ? Math.max(afterTimestamp, sixHoursAgo) : Date.now() - 2 * 3600 * 1000;
+    const missedMessages = supervisor.getRecentGroupMessages(userId, since);
     this.sendJson(ws, { type: 'BRIDGE_STATUS', status });
     if (missedMessages.length > 0) {
       this.sendJson(ws, { type: 'BRIDGE_MISSED_MESSAGES', messages: missedMessages });

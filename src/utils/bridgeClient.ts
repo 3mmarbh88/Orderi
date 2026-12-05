@@ -126,10 +126,27 @@ export function resolveBridgeApiOrigin(): string {
 
   const envUrl = ((import.meta as any)?.env?.VITE_WHATSAPP_BRIDGE_URL || '').trim();
   if (envUrl) {
-      return envUrl.replace(/\/+$/, '');
+    return envUrl.replace(/\/+$/, '');
   }
 
-  // WhatsApp Bridge is deployed independently from the Orderi account/API server.
+  // Prefer the current Cloud Run / web hosting origin when served over HTTP(S)
+  // (avoiding Capacitor's local WebView origin https://localhost or capacitor://).
+  if (typeof window !== 'undefined' && window.location) {
+    const { protocol, hostname, origin } = window.location;
+    const isHttp = protocol === 'https:' || protocol === 'http:';
+    const isCapacitorLocal =
+      (window as any)?.Capacitor?.isNativePlatform?.() &&
+      (hostname === 'localhost' || hostname === '127.0.0.1');
+    if (isHttp && origin && !isCapacitorLocal) {
+      return origin.replace(/\/+$/, '');
+    }
+  }
+
+  const fallbackApiBase = ((import.meta as any)?.env?.VITE_ORDERI_API_BASE_URL || '').trim();
+  if (fallbackApiBase) {
+    return fallbackApiBase.replace(/\/+$/, '');
+  }
+
   return 'https://orderi-bridge-gcmz.onrender.com';
 }
 
@@ -170,6 +187,13 @@ class OrderiBridgeClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private transitionPollTimer: ReturnType<typeof setInterval> | null = null;
+  private wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private wsPongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+  private wsReconnectAttempt = 0;
+  private lastWsActivityAt = 0;
+  private sessionExpiredNotified = false;
+  private lifecycleListenersBound = false;
   private bridgeToken: string | null = null;
   private tokenUserId: string | null = null;
   private enabled = false;
@@ -193,8 +217,22 @@ class OrderiBridgeClient {
     };
   }
 
+  private emitSessionExpiredOnce(reason: string): void {
+    if (this.sessionExpiredNotified) return;
+    this.sessionExpiredNotified = true;
+    for (const l of this.listeners) {
+      try {
+        l.onSessionExpired?.(reason);
+      } catch {}
+    }
+  }
+
   private emitStatus(next: BridgeSessionStatus): void {
+    const prevState = this.currentStatus.state;
     this.currentStatus = next;
+    if (next.state === 'Connected' || next.state === 'Waiting for Pairing') {
+      this.sessionExpiredNotified = false;
+    }
     if (next.state !== 'Connecting' && next.state !== 'Reconnecting') {
       this.stopTransitionPoll();
     }
@@ -203,6 +241,9 @@ class OrderiBridgeClient {
         l.onStatus?.(next);
       } catch {}
     }
+    if (next.state === 'Session Expired' && prevState !== 'Session Expired') {
+      this.emitSessionExpiredOnce(next.errorMessage || 'انتهت صلاحية جلسة WhatsApp Bridge');
+    }
   }
 
   private stopTransitionPoll(): void {
@@ -210,6 +251,102 @@ class OrderiBridgeClient {
       clearInterval(this.transitionPollTimer);
       this.transitionPollTimer = null;
     }
+  }
+
+  private readonly handleVisibilityOrResume = (): void => {
+    if (!this.enabled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    void this.resumeFromWakeup();
+  };
+
+  private readonly handleNetworkOnline = (): void => {
+    if (!this.enabled) return;
+    void this.resumeFromWakeup();
+  };
+
+  private bindLifecycleListeners(): void {
+    if (this.lifecycleListenersBound || typeof window === 'undefined') return;
+    this.lifecycleListenersBound = true;
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityOrResume);
+    }
+    window.addEventListener('online', this.handleNetworkOnline);
+    window.addEventListener('pageshow', this.handleVisibilityOrResume);
+    window.addEventListener('focus', this.handleVisibilityOrResume);
+  }
+
+  private unbindLifecycleListeners(): void {
+    if (!this.lifecycleListenersBound || typeof window === 'undefined') return;
+    this.lifecycleListenersBound = false;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityOrResume);
+    }
+    window.removeEventListener('online', this.handleNetworkOnline);
+    window.removeEventListener('pageshow', this.handleVisibilityOrResume);
+    window.removeEventListener('focus', this.handleVisibilityOrResume);
+  }
+
+  private startKeepAliveLoop(): void {
+    this.stopKeepAliveLoop();
+    if (typeof window === 'undefined') return;
+    // Periodic lightweight Cloud Run keep-alive while the app is open
+    this.keepAliveTimer = setInterval(() => {
+      if (!this.enabled) return;
+      void this.sendKeepAlivePing();
+    }, 4 * 60 * 1000);
+  }
+
+  private stopKeepAliveLoop(): void {
+    if (this.keepAliveTimer) {
+      clearInterval(this.keepAliveTimer);
+      this.keepAliveTimer = null;
+    }
+  }
+
+  private async sendKeepAlivePing(): Promise<void> {
+    try {
+      const resp = await this.authedFetch('/api/bridge/keepalive', { method: 'GET' });
+      if (!resp.ok) {
+        const origin = resolveBridgeApiOrigin();
+        await fetch(`${origin}/api/bridge/ping`, { method: 'GET' }).catch(() => {});
+      }
+    } catch {
+      // Silent keep-alive failure; reconnect loop handles recovery
+    }
+  }
+
+  private async catchUpMissedMessages(): Promise<void> {
+    const missed = await this.fetchMissedMessagesSince();
+    for (const msg of missed) {
+      this.handleIncomingGroupMessage(msg);
+    }
+  }
+
+  public async resumeFromWakeup(): Promise<void> {
+    if (!this.enabled) return;
+    this.wsReconnectAttempt = 0;
+
+    // If socket was silently killed by OS screen lock / doze, close and reopen immediately
+    const wsDead =
+      !this.ws ||
+      this.ws.readyState === WebSocket.CLOSED ||
+      this.ws.readyState === WebSocket.CLOSING ||
+      (this.ws.readyState === WebSocket.OPEN && Date.now() - this.lastWsActivityAt > 45_000);
+
+    if (wsDead) {
+      this.teardownWsOnly();
+      await this.syncAndConnectWs();
+    } else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'PING' }));
+      } catch {
+        this.teardownWsOnly();
+        await this.syncAndConnectWs();
+      }
+      void this.refreshStatus();
+    }
+
+    await this.catchUpMissedMessages();
   }
 
   private startTransitionPoll(): void {
@@ -339,9 +476,14 @@ class OrderiBridgeClient {
   public start(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
+      this.unbindLifecycleListeners();
+      this.stopKeepAliveLoop();
       this.stopWebSocket();
       return;
     }
+    this.wsReconnectAttempt = 0;
+    this.bindLifecycleListeners();
+    this.startKeepAliveLoop();
     void this.syncAndConnectWs();
   }
 
@@ -496,6 +638,55 @@ class OrderiBridgeClient {
     }
   }
 
+  private stopWsHeartbeat(): void {
+    if (this.wsHeartbeatTimer) {
+      clearInterval(this.wsHeartbeatTimer);
+      this.wsHeartbeatTimer = null;
+    }
+    if (this.wsPongTimeoutTimer) {
+      clearTimeout(this.wsPongTimeoutTimer);
+      this.wsPongTimeoutTimer = null;
+    }
+  }
+
+  private startWsHeartbeat(socket: WebSocket): void {
+    this.stopWsHeartbeat();
+    this.lastWsActivityAt = Date.now();
+    this.wsHeartbeatTimer = setInterval(() => {
+      if (!this.enabled || this.ws !== socket || socket.readyState !== WebSocket.OPEN) {
+        this.stopWsHeartbeat();
+        return;
+      }
+      try {
+        socket.send(JSON.stringify({ type: 'PING' }));
+        if (this.wsPongTimeoutTimer) clearTimeout(this.wsPongTimeoutTimer);
+        this.wsPongTimeoutTimer = setTimeout(() => {
+          if (this.ws === socket && this.enabled) {
+            this.teardownWsOnly();
+            this.scheduleWsReconnect();
+          }
+        }, 10_000);
+      } catch {
+        this.teardownWsOnly();
+        this.scheduleWsReconnect();
+      }
+    }, 25_000);
+  }
+
+  private teardownWsOnly(): void {
+    this.stopWsHeartbeat();
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+  }
+
   private async syncAndConnectWs(): Promise<void> {
     if (!this.enabled || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
       return;
@@ -511,19 +702,35 @@ class OrderiBridgeClient {
 
       const origin = resolveBridgeApiOrigin();
       const wsBase = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-      const wsUrl = `${wsBase}/api/bridge/ws?token=${encodeURIComponent(token)}`;
+      let lastSeenTs = 0;
+      try {
+        lastSeenTs = Number(localStorage.getItem(STORAGE_LAST_SEEN_TS_KEY) || 0);
+      } catch {}
+      const afterQuery = lastSeenTs > 0 ? `&after=${encodeURIComponent(String(lastSeenTs))}` : '';
+      const wsUrl = `${wsBase}/api/bridge/ws?token=${encodeURIComponent(token)}${afterQuery}`;
 
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket) return;
+        this.wsReconnectAttempt = 0;
+        this.lastWsActivityAt = Date.now();
+        this.startWsHeartbeat(socket);
         void this.refreshStatus();
       };
 
       socket.onmessage = (ev) => {
+        this.lastWsActivityAt = Date.now();
+        if (this.wsPongTimeoutTimer) {
+          clearTimeout(this.wsPongTimeoutTimer);
+          this.wsPongTimeoutTimer = null;
+        }
         try {
           const msg = JSON.parse(String(ev.data || '{}'));
-          if (msg.type === 'BRIDGE_STATUS' && msg.status) {
+          if (msg.type === 'PONG') {
+            return;
+          } else if (msg.type === 'BRIDGE_STATUS' && msg.status) {
             this.emitStatus(msg.status);
           } else if (msg.type === 'BRIDGE_GROUP_MESSAGE' && msg.event) {
             this.handleIncomingGroupMessage(msg.event);
@@ -536,9 +743,7 @@ class OrderiBridgeClient {
               l.onPrivateReply?.(msg.event);
             }
           } else if (msg.type === 'BRIDGE_SESSION_EXPIRED') {
-            for (const l of this.listeners) {
-              l.onSessionExpired?.(msg.reason || 'انتهت صلاحية جلسة WhatsApp Bridge');
-            }
+            this.emitSessionExpiredOnce(msg.reason || 'انتهت صلاحية جلسة WhatsApp Bridge');
           }
         } catch {}
       };
@@ -546,6 +751,7 @@ class OrderiBridgeClient {
       socket.onclose = (ev) => {
         if (this.ws === socket) {
           this.ws = null;
+          this.stopWsHeartbeat();
         }
         if (ev.code === 4001 || ev.code === 1008) {
           this.bridgeToken = null;
@@ -567,25 +773,24 @@ class OrderiBridgeClient {
 
   private scheduleWsReconnect(): void {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.wsReconnectAttempt += 1;
+    const baseDelay = Math.min(30_000, 1500 * Math.pow(2, Math.min(this.wsReconnectAttempt - 1, 4)));
+    const jitter = Math.floor(Math.random() * 900);
     this.reconnectTimer = setTimeout(() => {
       if (this.enabled) {
         void this.syncAndConnectWs();
       }
-    }, 5000);
+    }, baseDelay + jitter);
   }
 
   private stopWebSocket(): void {
     this.stopTransitionPoll();
+    this.stopWsHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {}
-      this.ws = null;
-    }
+    this.teardownWsOnly();
   }
 }
 

@@ -111,6 +111,7 @@ import {
   BridgeGroupMessagePayload,
   BridgePrivateReplyPayload,
   createInitialBridgeStatus,
+  resolveBridgeApiOrigin,
 } from './utils/bridgeClient';
 import { buildOriginalMessageRef } from './utils/originalMessageLocator';
 import {
@@ -960,6 +961,7 @@ function OrderiApp({
           selectedGroups: filter.selectedGroups || [],
           excludeMyOwnAds: filter.excludeMyOwnAds !== false,
           ownPhone: currentUser?.phone || '',
+          bridgeKeepAliveUrl: resolveBridgeApiOrigin(),
         }).catch(() => {});
       }
     } catch {}
@@ -2401,7 +2403,15 @@ function OrderiApp({
       },
       onPrivateReply: handleBridgePrivateReply,
       onSessionExpired: () => {
-        showToast('⚠️ انتهت صلاحية جلسة WhatsApp Messenger — يرجى إعادة الربط');
+        showToast('⚠️ انتهت صلاحية جلسة WhatsApp Bridge — يرجى إعادة الربط الآن');
+        try {
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('انتهت جلسة WhatsApp Bridge', {
+              body: 'اضغط لإعادة ربط واتساب واستئناف استقبال الطلبات.',
+              tag: 'orderi-bridge-session-expired',
+            });
+          }
+        } catch {}
       },
     });
 
@@ -2810,6 +2820,7 @@ function OrderiApp({
         selectedGroups: f.selectedGroups || [],
         excludeMyOwnAds: f.excludeMyOwnAds !== false,
         ownPhone: currentUser?.phone || '',
+        bridgeKeepAliveUrl: resolveBridgeApiOrigin(),
       }).catch(() => {});
     }
   };
@@ -3816,6 +3827,27 @@ function OrderiApp({
         {/* Dynamic Tab Views */}
         {activeTab === 'radar' && (
           <div id="orders-feed-container" className="space-y-4 sm:space-y-5 scroll-mt-20">
+
+            {/* Exclusive Session Expired Alert Banner (Silent on transient reconnects) */}
+            {filter.whatsAppBridgeEnabled !== false && bridgeStatus.state === 'Session Expired' && (
+              <div
+                role="alert"
+                data-testid="radar-bridge-session-expired-banner"
+                className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-950"
+              >
+                <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-sm font-bold">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>انتهت صلاحية جلسة WhatsApp Bridge — يرجى إعادة الربط لاستمرار استقبال الطلبات.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('bridge')}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition-colors cursor-pointer shrink-0"
+                >
+                  إعادة ربط واتساب الآن
+                </button>
+              </div>
+            )}
 
             {/* Unified Command & Feed Toolbar */}
             <div className="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">

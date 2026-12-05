@@ -48,6 +48,7 @@ interface PersistedSessionMeta {
   userId: string;
   phoneNumber: string | null;
   autoResume: boolean;
+  licensedUntil?: number | null;
   lastConnectedAt: string | null;
   lastDisconnectedAt: string | null;
   lastMessageAt: string | null;
@@ -70,8 +71,13 @@ interface UserSessionRecord {
   sessionDir: string;
   status: BridgeSessionPublicStatus;
   autoResume: boolean;
+  licensedUntil: number | null;
   worker: BridgeWorkerHandle | null;
+  lastPongAt: number;
+  missedPings: number;
   pairingStartupTimer: ReturnType<typeof setTimeout> | null;
+  errorRecoveryTimer: ReturnType<typeof setTimeout> | null;
+  errorRecoveryAttempts: number;
   recentGroupMessages: BridgeGroupMessageEvent[];
   pendingSends: Map<string, PendingSendResolver>;
   pendingReadOps: Map<string, PendingReadResolver>;
@@ -155,6 +161,7 @@ export class WhatsAppBridgeSupervisor {
   private readonly events: BridgeSupervisorEvents;
   private readonly sessions = new Map<string, UserSessionRecord>();
   private readonly maxRecentMessagesPerUser = 150;
+  private readonly watchdogTimer: ReturnType<typeof setInterval>;
 
   constructor(options?: {
     stateDir?: string;
@@ -170,6 +177,75 @@ export class WhatsAppBridgeSupervisor {
     this.masterSecret = options?.masterSecret || resolveBridgeMasterSecret(this.stateDir);
     this.workerFactory = options?.workerFactory || (() => defaultWorkerFactory());
     this.events = options?.events || {};
+    this.watchdogTimer = setInterval(() => this.runWatchdogTick(), 30_000);
+    (this.watchdogTimer as any).unref?.();
+  }
+
+  private runWatchdogTick(): void {
+    for (const record of this.sessions.values()) {
+      if (record.status.state === 'Session Expired' || record.status.state === 'Disconnected') {
+        continue;
+      }
+
+      if (record.worker) {
+        if (record.missedPings >= 3) {
+          console.warn(
+            `[Orderi Bridge] Worker unresponsive after ${record.missedPings} missed pings; restarting silently.`
+          );
+          const staleWorker = record.worker;
+          record.missedPings = 0;
+          staleWorker.kill();
+          continue;
+        }
+        record.missedPings += 1;
+        try {
+          record.worker.send({ type: 'PING' });
+        } catch {
+          // Worker exit handler will clean up and respawn
+        }
+      } else if (
+        record.autoResume &&
+        !record.errorRecoveryTimer &&
+        record.status.errorCode !== 'CONNECTION_REPLACED' &&
+        record.status.errorCode !== 'INVALID_PHONE_NUMBER'
+      ) {
+        this.resumeSession(record.userId);
+      }
+    }
+  }
+
+  public markUserLicensed(userId: string, expiresAtMs?: number | null): void {
+    const cleanId = (userId || '').trim();
+    if (!cleanId) return;
+    const record = this.getOrCreateRecord(cleanId);
+    const nextExpiry =
+      typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs) && expiresAtMs > Date.now()
+        ? expiresAtMs
+        : Date.now() + 24 * 3600 * 1000;
+    if (record.licensedUntil !== nextExpiry) {
+      record.licensedUntil = nextExpiry;
+      this.persistMeta(record);
+    }
+  }
+
+  public getHealthSummary(): {
+    totalSessions: number;
+    connectedSessions: number;
+    reconnectingSessions: number;
+  } {
+    let connectedSessions = 0;
+    let reconnectingSessions = 0;
+    for (const record of this.sessions.values()) {
+      if (record.status.state === 'Connected') connectedSessions += 1;
+      else if (record.status.state === 'Reconnecting' || record.status.state === 'Connecting') {
+        reconnectingSessions += 1;
+      }
+    }
+    return {
+      totalSessions: this.sessions.size,
+      connectedSessions,
+      reconnectingSessions,
+    };
   }
 
   private getOrCreateRecord(userId: string): UserSessionRecord {
@@ -190,8 +266,13 @@ export class WhatsAppBridgeSupervisor {
       userId: cleanUserId,
       sessionDir,
       autoResume: meta.autoResume,
+      licensedUntil: meta.licensedUntil ?? null,
       worker: null,
+      lastPongAt: Date.now(),
+      missedPings: 0,
       pairingStartupTimer: null,
+      errorRecoveryTimer: null,
+      errorRecoveryAttempts: 0,
       recentGroupMessages: [],
       pendingSends: new Map(),
       pendingReadOps: new Map(),
@@ -230,6 +311,7 @@ export class WhatsAppBridgeSupervisor {
           userId,
           phoneNumber: parsed.phoneNumber || null,
           autoResume: Boolean(parsed.autoResume),
+          licensedUntil: typeof parsed.licensedUntil === 'number' ? parsed.licensedUntil : null,
           lastConnectedAt: parsed.lastConnectedAt || null,
           lastDisconnectedAt: parsed.lastDisconnectedAt || null,
           lastMessageAt: parsed.lastMessageAt || null,
@@ -244,6 +326,7 @@ export class WhatsAppBridgeSupervisor {
       userId,
       phoneNumber: null,
       autoResume: false,
+      licensedUntil: null,
       lastConnectedAt: null,
       lastDisconnectedAt: null,
       lastMessageAt: null,
@@ -259,6 +342,7 @@ export class WhatsAppBridgeSupervisor {
         userId: record.userId,
         phoneNumber: record.status.phoneNumber,
         autoResume: record.autoResume,
+        licensedUntil: record.licensedUntil,
         lastConnectedAt: record.status.lastConnectedAt,
         lastDisconnectedAt: record.status.lastDisconnectedAt,
         lastMessageAt: record.status.lastMessageAt,
@@ -311,8 +395,12 @@ export class WhatsAppBridgeSupervisor {
 
     const worker = this.workerFactory(record.userId);
     record.worker = worker;
+    record.lastPongAt = Date.now();
+    record.missedPings = 0;
 
     worker.onMessage((msg) => {
+      record.lastPongAt = Date.now();
+      record.missedPings = 0;
       this.handleWorkerMessage(record, msg);
     });
 
@@ -396,10 +484,23 @@ export class WhatsAppBridgeSupervisor {
         break;
       }
 
+      case 'PONG': {
+        record.lastPongAt = Date.now();
+        record.missedPings = 0;
+        break;
+      }
+
       case 'STATE_UPDATE': {
         if (msg.state !== 'Connecting' && msg.state !== 'Reconnecting' && record.pairingStartupTimer) {
           clearTimeout(record.pairingStartupTimer);
           record.pairingStartupTimer = null;
+        }
+        if (msg.state === 'Connected') {
+          record.errorRecoveryAttempts = 0;
+          if (record.errorRecoveryTimer) {
+            clearTimeout(record.errorRecoveryTimer);
+            record.errorRecoveryTimer = null;
+          }
         }
         console.info(`[Orderi Bridge] Worker state update: ${msg.state}; errorCode=${msg.errorCode || 'none'}.`);
         this.updateStatus(record, {
@@ -419,6 +520,23 @@ export class WhatsAppBridgeSupervisor {
               ? msg.reconnectAttempts
               : record.status.reconnectAttempts,
         });
+
+        const nonRecoverableError =
+          msg.errorCode === 'INVALID_PHONE_NUMBER' ||
+          msg.errorCode === 'CONNECTION_REPLACED' ||
+          msg.errorCode === 'PAIRING_RATE_LIMITED' ||
+          msg.errorCode === 'PAIRING_REJECTED';
+
+        if (msg.state === 'Error' && record.autoResume && !nonRecoverableError && !record.errorRecoveryTimer) {
+          record.errorRecoveryAttempts += 1;
+          const retryDelayMs = Math.min(30_000, 5000 * Math.pow(2, Math.min(record.errorRecoveryAttempts - 1, 3)));
+          record.errorRecoveryTimer = setTimeout(() => {
+            record.errorRecoveryTimer = null;
+            if (record.autoResume && record.status.state === 'Error') {
+              this.reconnect(record.userId);
+            }
+          }, retryDelayMs);
+        }
         break;
       }
 
@@ -467,6 +585,10 @@ export class WhatsAppBridgeSupervisor {
 
       case 'SESSION_EXPIRED': {
         record.autoResume = false;
+        if (record.errorRecoveryTimer) {
+          clearTimeout(record.errorRecoveryTimer);
+          record.errorRecoveryTimer = null;
+        }
         this.updateStatus(record, {
           state: 'Session Expired',
           pairingCode: null,
@@ -625,6 +747,10 @@ export class WhatsAppBridgeSupervisor {
   public async disconnect(userId: string, logout = true): Promise<BridgeSessionPublicStatus> {
     const record = this.getOrCreateRecord(userId);
     record.autoResume = false;
+    if (record.errorRecoveryTimer) {
+      clearTimeout(record.errorRecoveryTimer);
+      record.errorRecoveryTimer = null;
+    }
     if (record.worker) {
       record.worker.send({ type: 'DISCONNECT', logout });
       if (logout) {
@@ -852,7 +978,7 @@ export class WhatsAppBridgeSupervisor {
   /**
    * Restores previously active WhatsApp Bridge sessions on backend startup/reboot.
    */
-  public restorePersistedSessions(): number {
+  public restorePersistedSessions(options?: { requireValidLicense?: boolean }): number {
     const sessionsRoot = path.join(this.stateDir, 'sessions');
     if (!fs.existsSync(sessionsRoot)) return 0;
     let restored = 0;
@@ -863,7 +989,10 @@ export class WhatsAppBridgeSupervisor {
       if (!fs.existsSync(metaPath) || !fs.existsSync(authDir)) continue;
       try {
         const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        if (parsed?.userId && parsed?.autoResume === true) {
+        const licenseValid =
+          !options?.requireValidLicense ||
+          (typeof parsed?.licensedUntil === 'number' && parsed.licensedUntil > Date.now());
+        if (parsed?.userId && parsed?.autoResume === true && licenseValid) {
           this.resumeSession(String(parsed.userId));
           restored += 1;
         }
@@ -875,8 +1004,17 @@ export class WhatsAppBridgeSupervisor {
   }
 
   public shutdownAll(): void {
+    clearInterval(this.watchdogTimer);
     for (const record of this.sessions.values()) {
       record.autoResume = false;
+      if (record.pairingStartupTimer) {
+        clearTimeout(record.pairingStartupTimer);
+        record.pairingStartupTimer = null;
+      }
+      if (record.errorRecoveryTimer) {
+        clearTimeout(record.errorRecoveryTimer);
+        record.errorRecoveryTimer = null;
+      }
       if (record.worker) {
         record.worker.kill();
         record.worker = null;

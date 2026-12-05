@@ -14,21 +14,66 @@ public class BackgroundRadarService extends Service {
     public static final String PREFS = "orderi_runtime";
     public static final String KEY_ENABLED = "background_radar_enabled";
     public static final String KEY_LICENSED = "official_license_active";
+    public static final String KEY_BRIDGE_KEEPALIVE_URL = "bridge_keepalive_url";
     private static final String CHANNEL_ID = "orderi_background_radar";
     private static final int NOTIFICATION_ID = 74021;
     private static final String TAG = "OrderiBackgroundRadar";
+    private java.util.concurrent.ScheduledExecutorService keepAliveExecutor;
+
     @Override public void onCreate() {
         super.onCreate();
         createNotificationChannel();
         WhatsAppStyleOrderNotifier.ensureChannel(this);
+        startKeepAliveScheduler();
     }
+
+    private void startKeepAliveScheduler() {
+        stopKeepAliveScheduler();
+        keepAliveExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        keepAliveExecutor.scheduleWithFixedDelay(() -> {
+            try {
+                android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+                boolean active = prefs.getBoolean(KEY_ENABLED, false) && prefs.getBoolean(KEY_LICENSED, false);
+                String rawOrigin = prefs.getString(KEY_BRIDGE_KEEPALIVE_URL, "");
+                if (!active || rawOrigin == null || !rawOrigin.startsWith("https://")) return;
+                String baseUrl = rawOrigin.replaceAll("/+$", "");
+                java.net.URL url = new java.net.URL(baseUrl + "/api/bridge/ping");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setUseCaches(false);
+                try {
+                    conn.getResponseCode();
+                } finally {
+                    conn.disconnect();
+                }
+            } catch (Exception ignored) {
+                // Silent keep-alive failure; next tick retries cleanly
+            }
+        }, 60, 240, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private void stopKeepAliveScheduler() {
+        if (keepAliveExecutor != null) {
+            try {
+                keepAliveExecutor.shutdownNow();
+            } catch (Exception ignored) {}
+            keepAliveExecutor = null;
+        }
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean enabled = prefs.getBoolean(KEY_ENABLED, false) && prefs.getBoolean(KEY_LICENSED, false);
         if (!enabled) {
+            stopKeepAliveScheduler();
             stopForeground(true);
             stopSelf(startId);
             return START_NOT_STICKY;
+        }
+        if (keepAliveExecutor == null || keepAliveExecutor.isShutdown()) {
+            startKeepAliveScheduler();
         }
         if (Build.VERSION.SDK_INT >= 29) {
             try {
@@ -42,6 +87,12 @@ public class BackgroundRadarService extends Service {
         } else startForeground(NOTIFICATION_ID, buildNotification());
         return START_STICKY;
     }
+
+    @Override public void onDestroy() {
+        stopKeepAliveScheduler();
+        super.onDestroy();
+    }
+
     @Override public void onTaskRemoved(Intent rootIntent) {
         android.content.SharedPreferences runtimePrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         android.content.SharedPreferences filterPrefs = getSharedPreferences("orderi_filter_settings", MODE_PRIVATE);
@@ -56,6 +107,7 @@ public class BackgroundRadarService extends Service {
         }
 
         Log.i(TAG, "Task removed; radar disabled or unlicensed, stopping foreground service");
+        stopKeepAliveScheduler();
         runtimePrefs.edit().putBoolean(KEY_ENABLED, false).apply();
         stopForeground(true);
         stopSelf();

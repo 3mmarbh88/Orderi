@@ -68,7 +68,7 @@ const STATE_STYLES: Record<
   Reconnecting: {
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     dotClass: 'bg-amber-500',
-    arLabel: 'إعادة الاتصال التلقائي جارية',
+    arLabel: 'جاري استعادة الاتصال بصمت...',
   },
   'Session Expired': {
     badgeClass: 'bg-rose-50 text-rose-800 border-rose-300',
@@ -350,8 +350,8 @@ export function WhatsAppBridgeView({
         </div>
       </div>
 
-      {/* Real Error / Session Expired Banner */}
-      {(status.errorMessage || status.state === 'Session Expired' || status.state === 'Error') && (
+      {/* Exclusive Session Expired / Terminal Error Banner (Silent during automatic Reconnecting) */}
+      {(status.state === 'Session Expired' || status.state === 'Error') && (
         <div
           role="alert"
           data-testid="bridge-error-box"
@@ -361,8 +361,8 @@ export function WhatsAppBridgeView({
           <div className="space-y-1 text-xs sm:text-sm">
             <p className="font-black">
               {status.state === 'Session Expired'
-                ? 'انتهت صلاحية جلسة WhatsApp Bridge (Session Expired)'
-                : 'تنبيه خطأ في الربط (Error)'}
+                ? 'انتهت صلاحية جلسة WhatsApp Bridge — يلزم إعادة الربط'
+                : 'تنبيه خطأ في الربط'}
             </p>
             <p className="font-medium leading-relaxed">
               {status.errorMessage || 'تعذر إتمام الاتصال — يرجى مراجعة الرقم والمحاولة مرة أخرى.'}
@@ -561,7 +561,7 @@ export function WhatsAppBridgeView({
                 dir="ltr"
                 value={serverOverrideInput}
                 onChange={(e) => setServerOverrideInput(e.target.value)}
-                placeholder="https://orderi-server.onrender.com"
+                placeholder={typeof window !== 'undefined' ? window.location.origin : 'https://your-cloud-run-app.run.app'}
                 className="flex-1 min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
               />
               <button

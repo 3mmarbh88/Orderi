@@ -1159,6 +1159,7 @@ public class NotificationListenerPlugin extends Plugin {
             boolean allJoinedGroupsMode = call.getBoolean("allJoinedGroupsMode", true);
             boolean excludeMyOwnAds = call.getBoolean("excludeMyOwnAds", true);
             String ownPhone = call.getString("ownPhone", "");
+            String bridgeKeepAliveUrl = call.getString("bridgeKeepAliveUrl", "");
             JSArray selectedGroups = call.getArray("selectedGroups");
 
             android.content.SharedPreferences.Editor editor = getContext()
@@ -1177,6 +1178,13 @@ public class NotificationListenerPlugin extends Plugin {
                 editor.putString("selected_groups", selectedGroups.toString());
             }
             editor.apply();
+            if (bridgeKeepAliveUrl != null && !bridgeKeepAliveUrl.trim().isEmpty()) {
+                getContext()
+                        .getSharedPreferences(BackgroundRadarService.PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(BackgroundRadarService.KEY_BRIDGE_KEEPALIVE_URL, bridgeKeepAliveUrl.trim())
+                        .apply();
+            }
             call.resolve();
         } catch (Exception e) {
             call.reject("Could not update native filter settings", e);

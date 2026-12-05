@@ -57,8 +57,11 @@ let currentState: WhatsAppBridgeConnectionState = 'Disconnected';
 let activeSocket: ReturnType<typeof makeWASocket> | null = null;
 let authController: Awaited<ReturnType<typeof useEncryptedAuthState>> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let socketWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectAttempts = 0;
+let connectionReplacedAttempts = 0;
 let socketGeneration = 0;
+let lastSocketActivityAt = 0;
 let lastDisconnectDiagnostic: { errorCode: string; errorMessage: string } | null = null;
 let socketStartInFlight = false;
 
@@ -107,9 +110,102 @@ function clearReconnectTimer(): void {
   }
 }
 
+function clearSocketWatchdog(): void {
+  if (socketWatchdogTimer) {
+    clearInterval(socketWatchdogTimer);
+    socketWatchdogTimer = null;
+  }
+}
+
+function scheduleSilentReconnect(
+  reasonCode: string,
+  reasonMessage: string,
+  minDelayMs = 2000
+): void {
+  if (manualDisconnectRequested) return;
+  reconnectAttempts += 1;
+  const exponentialDelay = Math.min(30_000, minDelayMs * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
+  const jitterMs = Math.floor(Math.random() * 1200);
+  const delayMs = Math.min(35_000, exponentialDelay + jitterMs);
+
+  lastDisconnectDiagnostic = {
+    errorCode: reasonCode,
+    errorMessage: reasonMessage,
+  };
+  emitState('Reconnecting', {
+    reconnectAttempts,
+    ...lastDisconnectDiagnostic,
+  });
+
+  clearReconnectTimer();
+  reconnectTimer = setTimeout(() => {
+    if (!manualDisconnectRequested) {
+      void startSocketConnection();
+    }
+  }, delayMs);
+}
+
+function startSocketWatchdog(sock: ReturnType<typeof makeWASocket>, generation: number): void {
+  clearSocketWatchdog();
+  lastSocketActivityAt = Date.now();
+
+  try {
+    const rawWs = (sock as any)?.ws;
+    rawWs?.on?.('pong', () => {
+      if (generation === socketGeneration) lastSocketActivityAt = Date.now();
+    });
+    rawWs?.on?.('message', () => {
+      if (generation === socketGeneration) lastSocketActivityAt = Date.now();
+    });
+  } catch {
+    // Optional raw WS hooks may differ across Baileys builds
+  }
+
+  socketWatchdogTimer = setInterval(() => {
+    if (generation !== socketGeneration || activeSocket !== sock || manualDisconnectRequested) {
+      clearSocketWatchdog();
+      return;
+    }
+    if (currentState !== 'Connected') return;
+
+    const rawWs = (sock as any)?.ws;
+    const readyState = typeof rawWs?.readyState === 'number' ? rawWs.readyState : 1;
+    const idleMs = Date.now() - lastSocketActivityAt;
+
+    // readyState 2 = CLOSING, 3 = CLOSED: socket died silently without emitting connection.update close
+    if (readyState === 2 || readyState === 3) {
+      console.warn('[Orderi Bridge] Watchdog detected closed Baileys socket without close event; reconnecting silently.');
+      clearSocketWatchdog();
+      scheduleSilentReconnect('SOCKET_ZOMBIE_CLOSED', 'جاري استعادة اتصال واتساب بصمت...');
+      return;
+    }
+
+    if (idleMs > 75_000) {
+      try {
+        if (typeof rawWs?.ping === 'function') {
+          rawWs.ping();
+        }
+      } catch {
+        console.warn('[Orderi Bridge] Watchdog WS ping failed; triggering silent reconnect.');
+        clearSocketWatchdog();
+        scheduleSilentReconnect('SOCKET_PING_FAILED', 'جاري استعادة اتصال واتساب بصمت...');
+        return;
+      }
+    }
+
+    if (idleMs > 135_000) {
+      console.warn(`[Orderi Bridge] Watchdog detected unresponsive Baileys socket (${Math.round(idleMs / 1000)}s idle); forcing silent reconnect.`);
+      clearSocketWatchdog();
+      scheduleSilentReconnect('SOCKET_STALE_TIMEOUT', 'جاري تجديد اتصال واتساب بصمت...');
+    }
+  }, 30_000);
+  (socketWatchdogTimer as any).unref?.();
+}
+
 async function teardownSocket(): Promise<void> {
   socketGeneration++;
   clearReconnectTimer();
+  clearSocketWatchdog();
   const sock = activeSocket;
   activeSocket = null;
   if (sock) {
@@ -269,6 +365,7 @@ async function startSocketConnectionInternal(): Promise<void> {
 
     sock.ev.on('creds.update', async () => {
       if (generation !== socketGeneration || activeSocket !== sock) return;
+      lastSocketActivityAt = Date.now();
       if (authController) {
         await authController.saveCreds().catch(() => {});
       }
@@ -276,6 +373,7 @@ async function startSocketConnectionInternal(): Promise<void> {
 
     sock.ev.on('groups.update', (updates) => {
       if (generation !== socketGeneration || activeSocket !== sock) return;
+      lastSocketActivityAt = Date.now();
       for (const update of updates) {
         if (update?.id && update?.subject) {
           groupNameCache.set(update.id, update.subject.trim());
@@ -312,10 +410,12 @@ async function startSocketConnectionInternal(): Promise<void> {
 
       if (connection === 'open') {
         reconnectAttempts = 0;
+        connectionReplacedAttempts = 0;
         lastDisconnectDiagnostic = null;
         wantsPairingCode = false;
         pairingCodeRequestedForSocket = false;
         const connectedJid = normalizePrivateUserJid(sock.user?.id || '');
+        startSocketWatchdog(sock, generation);
         emitState('Connected', {
           pairingCode: null,
           pairingCodeExpiresAt: null,
@@ -363,8 +463,10 @@ async function startSocketConnectionInternal(): Promise<void> {
           `[Orderi Bridge] WhatsApp socket closed; statusCode=${statusCode ?? 'none'}; reason=${disconnectReason}; generation=${generation}; reconnectAttempts=${reconnectAttempts}.`
         );
 
+        clearSocketWatchdog();
         if (isLoggedOut) {
           wantsPairingCode = false;
+          connectionReplacedAttempts = 0;
           lastDisconnectDiagnostic = {
             errorCode: 'SESSION_EXPIRED',
             errorMessage: 'انتهت صلاحية جلسة واتساب؛ يلزم إعادة الربط بعد التأكد من حالة الحساب.',
@@ -388,6 +490,17 @@ async function startSocketConnectionInternal(): Promise<void> {
         }
 
         if (isReplaced) {
+          connectionReplacedAttempts += 1;
+          // Rolling Cloud Run deployments can briefly overlap two containers for a few seconds.
+          // Retry up to 3 times with longer jittered backoff before treating as external conflict.
+          if (connectionReplacedAttempts <= 3) {
+            scheduleSilentReconnect(
+              'CONNECTION_REPLACED_RETRY',
+              'جاري تثبيت الجلسة بعد إعادة تشغيل الخادم...',
+              6000
+            );
+            return;
+          }
           lastDisconnectDiagnostic = {
             errorCode: 'CONNECTION_REPLACED',
             errorMessage: 'تم استبدال اتصال الجسر بجلسة أخرى لنفس الحساب؛ تحقق من الأجهزة المرتبطة.',
@@ -399,28 +512,16 @@ async function startSocketConnectionInternal(): Promise<void> {
           return;
         }
 
-        reconnectAttempts += 1;
-        const delayMs = Math.min(30_000, 2000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
-        lastDisconnectDiagnostic = {
-          errorCode: statusCode ? `WA_${statusCode}` : 'NETWORK_RECONNECTING',
-          errorMessage: `انقطع اتصال واتساب${statusCode ? ` (HTTP ${statusCode})` : ''}: ${disconnectReason}. ستتم إعادة المحاولة تلقائياً (${reconnectAttempts}).`,
-        };
-        emitState('Reconnecting', {
-          reconnectAttempts,
-          ...lastDisconnectDiagnostic,
-        });
-
-        clearReconnectTimer();
-        reconnectTimer = setTimeout(() => {
-          if (!manualDisconnectRequested) {
-            void startSocketConnection();
-          }
-        }, delayMs);
+        scheduleSilentReconnect(
+          statusCode ? `WA_${statusCode}` : 'NETWORK_RECONNECTING',
+          `انقطع اتصال واتساب${statusCode ? ` (HTTP ${statusCode})` : ''}: ${disconnectReason}. ستتم إعادة المحاولة تلقائياً.`
+        );
       }
     });
 
     sock.ev.on('messages.upsert', async (upsert) => {
       if (generation !== socketGeneration) return;
+      lastSocketActivityAt = Date.now();
       if (upsert.type !== 'notify') return;
 
       for (const msg of upsert.messages) {
@@ -486,10 +587,20 @@ async function startSocketConnectionInternal(): Promise<void> {
     });
   } catch (err: any) {
     if (generation !== socketGeneration) return;
-    console.error(`[Orderi Bridge] Socket initialization failed: ${sanitizeForLog(err?.message || 'Unknown error')}`);
+    const sanitizedErr = sanitizeForLog(err?.message || 'Unknown error');
+    console.error(`[Orderi Bridge] Socket initialization failed: ${sanitizedErr}`);
+    // If resuming an existing session (not an interactive first-time pairing), silently retry instead of stalling in Error
+    if (!manualDisconnectRequested && !wantsPairingCode && activeUserId) {
+      scheduleSilentReconnect(
+        'BRIDGE_INIT_RETRY',
+        `تعذر تهيئة اتصال واتساب مؤقتاً (${sanitizedErr})؛ ستتم إعادة المحاولة بصمت.`,
+        3000
+      );
+      return;
+    }
     emitState('Error', {
       errorCode: 'BRIDGE_INIT_FAILED',
-      errorMessage: `تعذر تهيئة WhatsApp Web Bridge: ${sanitizeForLog(err?.message || 'خطأ غير متوقع')}`,
+      errorMessage: `تعذر تهيئة WhatsApp Web Bridge: ${sanitizedErr}`,
     });
   }
 }
@@ -658,6 +769,7 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
       activePhoneNumber = raw.phoneNumber || '';
       wantsPairingCode = raw.requestPairingCode;
       reconnectAttempts = 0;
+      connectionReplacedAttempts = 0;
       lastDisconnectDiagnostic = null;
       authController = null;
       emitToSupervisor({ type: 'WORKER_READY', userId: activeUserId });
@@ -668,6 +780,7 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
     case 'RECONNECT': {
       if (raw.phoneNumber) activePhoneNumber = raw.phoneNumber;
       wantsPairingCode = false;
+      connectionReplacedAttempts = 0;
       // Keep the retry counter and last disconnect diagnostic until a real
       // connection open event confirms recovery.
       await startSocketConnection();

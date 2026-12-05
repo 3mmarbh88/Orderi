@@ -12,6 +12,10 @@ import { WhatsAppBridgeSupervisor } from "./src/server/bridge/bridgeSupervisor";
 import { createBridgeRouter, extractBearerToken } from "./src/server/bridge/bridgeRouter";
 import { verifyBridgeToken } from "./src/server/bridge/whatsappBridgeCrypto";
 import { BridgeWsHub } from "./src/server/bridge/bridgeWsServer";
+import {
+  restoreBridgeStateFromSupabase,
+  startBridgeStateBackup,
+} from "./src/server/bridge/supabaseStateBackup";
 
 dotenv.config();
 
@@ -91,53 +95,152 @@ const bridgeSupervisor = new WhatsAppBridgeSupervisor({
 const bridgeLicenseTokens = new Map<string, string>();
 const spiderLicenseTokens = new Map<string, string>();
 
-async function isOfficialLicenseActive(token: string): Promise<boolean> {
-  try {
-    const response = await fetch((process.env.ORDERI_AUTH_SERVER_URL || "https://orderi-server.onrender.com") + "/api/auth/subscription", {
-      method: "GET", headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return false;
-    const payload: any = await response.json();
-    const expiresAt = payload?.subscription?.expires_at;
-    return payload?.active === true && (!expiresAt || Date.parse(expiresAt) > Date.now());
-  } catch { return false; }
+interface CachedLicenseCheck {
+  active: boolean;
+  userId?: string;
+  expiresAtMs?: number | null;
+  checkedAt: number;
+  consecutiveNetworkFailures: number;
 }
 
-app.use("/api/bridge", createBridgeRouter(bridgeSupervisor, async (req) => {
-  const token = extractBearerToken(req);
-  if (!token || !(await isOfficialLicenseActive(token))) return null;
-  try {
-    const response = await fetch((process.env.ORDERI_AUTH_SERVER_URL || "https://orderi-server.onrender.com") + "/api/auth/subscription", {
-      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return null;
-    const payload: any = await response.json();
-    const userId = String(payload?.subscription?.user_id || payload?.user?.id || "").trim();
-    if (userId) bridgeLicenseTokens.set(userId, token);
-    return userId || null;
-  } catch { return null; }
-}, async (userId) => {
-  const token = bridgeLicenseTokens.get(userId);
-  return Boolean(token && await isOfficialLicenseActive(token));
-}));
+const licenseCheckCache = new Map<string, CachedLicenseCheck>();
+const LICENSE_CACHE_TTL_MS = 2 * 60 * 1000;
+const LICENSE_TRANSIENT_GRACE_MS = 10 * 60 * 1000;
 
-// Revalidate active Bridge sessions server-side so revoked/expired licenses stop Baileys workers.
+async function checkOfficialLicenseStatus(token: string, forceRefresh = false): Promise<{
+  status: "active" | "revoked" | "network_error";
+  userId?: string;
+  expiresAtMs?: number | null;
+}> {
+  const cached = licenseCheckCache.get(token);
+  const now = Date.now();
+  if (!forceRefresh && cached && cached.active && now - cached.checkedAt < LICENSE_CACHE_TTL_MS) {
+    if (!cached.expiresAtMs || cached.expiresAtMs > now) {
+      return { status: "active", userId: cached.userId, expiresAtMs: cached.expiresAtMs };
+    }
+  }
+
+  try {
+    const response = await fetch(
+      (process.env.ORDERI_AUTH_SERVER_URL || "https://orderi-server.onrender.com") + "/api/auth/subscription",
+      {
+        method: "GET",
+        headers: { Authorization: "Bearer " + token },
+        signal: AbortSignal.timeout(7000),
+      }
+    );
+    if (response.status === 401 || response.status === 403) {
+      licenseCheckCache.delete(token);
+      return { status: "revoked" };
+    }
+    if (!response.ok) {
+      return { status: "network_error", userId: cached?.userId, expiresAtMs: cached?.expiresAtMs };
+    }
+    const payload: any = await response.json();
+    const expiresAtRaw = payload?.subscription?.expires_at;
+    const expiresAtMs = expiresAtRaw ? Date.parse(expiresAtRaw) : null;
+    const isActive =
+      payload?.active === true && (!expiresAtMs || (Number.isFinite(expiresAtMs) && expiresAtMs > now));
+    const userId = String(payload?.subscription?.user_id || payload?.user?.id || "").trim() || undefined;
+    if (!isActive) {
+      licenseCheckCache.delete(token);
+      return { status: "revoked", userId, expiresAtMs };
+    }
+    licenseCheckCache.set(token, {
+      active: true,
+      userId,
+      expiresAtMs,
+      checkedAt: now,
+      consecutiveNetworkFailures: 0,
+    });
+    return { status: "active", userId, expiresAtMs };
+  } catch {
+    if (cached) {
+      cached.consecutiveNetworkFailures += 1;
+    }
+    return { status: "network_error", userId: cached?.userId, expiresAtMs: cached?.expiresAtMs };
+  }
+}
+
+async function isOfficialLicenseActive(token: string, allowTransientGrace = true): Promise<boolean> {
+  const result = await checkOfficialLicenseStatus(token);
+  if (result.status === "active") return true;
+  if (result.status === "revoked") return false;
+  if (allowTransientGrace) {
+    const cached = licenseCheckCache.get(token);
+    if (
+      cached?.active &&
+      Date.now() - cached.checkedAt < LICENSE_TRANSIENT_GRACE_MS &&
+      (!cached.expiresAtMs || cached.expiresAtMs > Date.now())
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+app.use(
+  "/api/bridge",
+  createBridgeRouter(
+    bridgeSupervisor,
+    async (req) => {
+      const token = extractBearerToken(req);
+      if (!token) return null;
+      const check = await checkOfficialLicenseStatus(token);
+      if (check.status !== "active" || !check.userId) return null;
+      bridgeLicenseTokens.set(check.userId, token);
+      bridgeSupervisor.markUserLicensed(check.userId, check.expiresAtMs);
+      return check.userId;
+    },
+    async (userId) => {
+      const token = bridgeLicenseTokens.get(userId);
+      if (!token) return false;
+      const active = await isOfficialLicenseActive(token, true);
+      if (active) {
+        const cached = licenseCheckCache.get(token);
+        bridgeSupervisor.markUserLicensed(userId, cached?.expiresAtMs);
+      }
+      return active;
+    }
+  )
+);
+
+// Revalidate active Bridge sessions server-side with transient-network grace:
+// Never disconnect or wipe WhatsApp auth keys on a temporary auth-server timeout.
 const bridgeLicenseRecheckTimer = setInterval(async () => {
   for (const [userId, token] of bridgeLicenseTokens.entries()) {
-    if (await isOfficialLicenseActive(token)) continue;
+    const result = await checkOfficialLicenseStatus(token, true);
+    if (result.status === "active") {
+      bridgeSupervisor.markUserLicensed(userId, result.expiresAtMs);
+      continue;
+    }
+    if (result.status === "network_error") {
+      const cached = licenseCheckCache.get(token);
+      if (!cached || cached.consecutiveNetworkFailures < 5) {
+        continue;
+      }
+      console.warn("[Orderi Bridge] Auth server unreachable for 5 consecutive checks; pausing worker without logout.");
+      try {
+        await bridgeSupervisor.disconnect(userId, false);
+      } catch {}
+      continue;
+    }
+    // Confirmed license revocation/expiration: stop worker cleanly without destroying WhatsApp linked keys
     bridgeLicenseTokens.delete(userId);
-    try { await bridgeSupervisor.disconnect(userId, true); } catch (error) {
-      console.warn('[Orderi Bridge] Could not stop session after license revocation:', error);
+    try {
+      await bridgeSupervisor.disconnect(userId, false);
+    } catch (error) {
+      console.warn("[Orderi Bridge] Could not stop session after license revocation:", error);
     }
   }
   for (const [tokenKey, token] of spiderLicenseTokens.entries()) {
-    if (await isOfficialLicenseActive(token)) continue;
-    spiderLicenseTokens.delete(tokenKey);
+    const result = await checkOfficialLicenseStatus(token, true);
+    if (result.status === "revoked") {
+      spiderLicenseTokens.delete(tokenKey);
+    }
   }
-  // Spider is shared by this server process: keep it running only while at least
-  // one currently valid official-license session has explicitly enabled it.
   if (spiderLicenseTokens.size === 0) spiderMetrics.isActive = false;
-}, 60_000);
+}, 120_000);
 (bridgeLicenseRecheckTimer as any).unref?.();
 
 // Server-Sent Events (SSE) Client registry for instant live order delivery
@@ -285,7 +388,8 @@ app.get("/api/health", (req, res) => {
     status: "ok", 
     timestamp: new Date().toISOString(),
     liveConnections: sseClients.size,
-    recentWebhookOrdersCount: recentWebhookOrders.length
+    recentWebhookOrdersCount: recentWebhookOrders.length,
+    bridge: bridgeSupervisor.getHealthSummary(),
   });
 });
 
@@ -2412,13 +2516,51 @@ async function startServer() {
     });
   }
 
+  let stopBridgeBackup: (() => Promise<void>) | null = null;
+  const supabaseUrl = (process.env.SUPABASE_URL || "").trim();
+  const supabaseSecretKey = (
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ""
+  ).trim();
+  const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim() || undefined;
+
+  if (supabaseUrl && supabaseSecretKey) {
+    try {
+      const restoredState = await restoreBridgeStateFromSupabase({
+        stateDir: bridgeSupervisor.stateDir,
+        supabaseUrl,
+        supabaseSecretKey,
+        supabaseServiceRoleKey,
+        encryptionSecret: bridgeSupervisor.masterSecret,
+      });
+      if (restoredState.restored) {
+        console.log(
+          `[Orderi Bridge] Restored ${restoredState.fileCount} encrypted state file(s) from off-instance backup.`
+        );
+      }
+      stopBridgeBackup = startBridgeStateBackup({
+        stateDir: bridgeSupervisor.stateDir,
+        supabaseUrl,
+        supabaseSecretKey,
+        supabaseServiceRoleKey,
+        encryptionSecret: bridgeSupervisor.masterSecret,
+        intervalMs: 20_000,
+      });
+    } catch (err: any) {
+      console.warn("[Orderi Bridge] Optional Supabase encrypted backup unavailable:", err?.message || err);
+    }
+  }
+
   const httpServer = http.createServer(app);
   bridgeWsHub = new BridgeWsHub(httpServer, bridgeSupervisor);
 
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`[Orderi Server] Running on http://0.0.0.0:${PORT} (ENV=${process.env.NODE_ENV || 'dev'})`);
-    // Do not auto-resume persisted WhatsApp workers at process startup.
-    // The first authenticated Bridge session request resumes only after license verification.
+    const resumedCount = bridgeSupervisor.restorePersistedSessions({ requireValidLicense: true });
+    if (resumedCount > 0) {
+      console.log(`[Orderi Bridge] Auto-resumed ${resumedCount} licensed WhatsApp session(s) after startup.`);
+    }
   });
 
   httpServer.on("error", (err: any) => {
@@ -2430,8 +2572,15 @@ async function startServer() {
   });
 
   const gracefulShutdown = () => {
-    bridgeSupervisor.shutdownAll();
-    bridgeWsHub?.close();
+    void (async () => {
+      try {
+        if (stopBridgeBackup) {
+          await stopBridgeBackup();
+        }
+      } catch {}
+      bridgeSupervisor.shutdownAll();
+      bridgeWsHub?.close();
+    })();
   };
   process.once("SIGTERM", gracefulShutdown);
   process.once("SIGINT", gracefulShutdown);

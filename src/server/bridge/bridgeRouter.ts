@@ -103,6 +103,29 @@ export function createBridgeRouter(
     next();
   };
 
+  // Lightweight liveness endpoint for Cloud Run keep-alive heartbeats (no sensitive session data exposed)
+  router.get('/ping', (_req, res) => {
+    const health = supervisor.getHealthSummary();
+    return res.json({
+      ok: true,
+      serverTime: Date.now(),
+      ...health,
+    });
+  });
+
+  router.get('/keepalive', requireBridgeAuth, (req: AuthenticatedBridgeRequest, res) => {
+    let status = supervisor.getStatus(req.bridgeUserId!);
+    if (status.phoneNumber && status.state === 'Disconnected') {
+      status = supervisor.resumeSession(req.bridgeUserId!);
+    }
+    return res.json({
+      ok: true,
+      state: status.state,
+      messageIngestionActive: status.messageIngestionActive,
+      serverTime: Date.now(),
+    });
+  });
+
   router.get('/session', requireBridgeAuth, (req: AuthenticatedBridgeRequest, res) => {
     let status = supervisor.getStatus(req.bridgeUserId!);
     // Persisted sessions are resumed only after the caller has received a fresh, licensed Bridge token.

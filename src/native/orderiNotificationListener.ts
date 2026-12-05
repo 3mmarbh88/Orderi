@@ -168,6 +168,7 @@ interface OrderiNotificationListenerPlugin {
     selectedGroups?: string[];
     excludeMyOwnAds?: boolean;
     ownPhone?: string;
+    bridgeKeepAliveUrl?: string;
   }): Promise<void>;
   markAllAsRead(options?: { groupNames?: string[]; includeArchived?: boolean }): Promise<{ success: boolean; markedCount: number; archivedAutomationStarted?: boolean; accessibilityRequired?: boolean; whatsAppOpened?: boolean; archivedChatsVisited?: number }>;
   getReadAllStatus(): Promise<{ status: string; visited: number; detail?: string; updatedAt?: number }>;
