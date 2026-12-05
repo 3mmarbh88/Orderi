@@ -56,7 +56,6 @@ import { parseWhatsAppOrderText } from './utils/orderParser';
 import { Header } from './components/Header';
 import { HeroRadar } from './components/HeroRadar';
 import { OrderCard } from './components/OrderCard';
-import { WhatsAppHeadsUpBanner } from './components/WhatsAppHeadsUpBanner';
 import { FilterSettings } from './components/FilterSettings';
 import { AcceptedLedger } from './components/AcceptedLedger';
 import { BahrainRouteMap } from './components/BahrainRouteMap';
@@ -355,8 +354,6 @@ function OrderiApp({
     return false;
   });
 
-  // Real-time Heads-up Notification Banner
-  const [headsUpOrder, setHeadsUpOrder] = useState<ParsedOrder | null>(null);
   const [pendingQuickAcceptOrder, setPendingQuickAcceptOrder] = useState<ParsedOrder | null>(null);
 
   // Quick WhatsApp Ad Paste & Diagnostic Modal
@@ -1346,7 +1343,6 @@ function OrderiApp({
         if (filterRef.current.notificationsEnabled !== false && (filterRef.current.backgroundNotificationsEnabled ?? true)) {
           sendBackgroundOrderNotification(newOrder, filterRef.current);
         }
-        setHeadsUpOrder(newOrder);
         showToast(`⭐ وارد تلقائياً: طلب VIP من (${contactCheck.contact?.name || newOrder.senderName}) • ${newOrder.from} ← ${newOrder.to}`);
       } else if (filterRef.current.notificationsEnabled && newOrder.match.score >= 80) {
         if (newOrder.match.score >= 90 && filterRef.current.excellentAlertEnabled) {
@@ -4223,15 +4219,6 @@ function OrderiApp({
         )}
 
       </main>
-
-      {/* Heads-up Real-Time Notification Banner for Incoming Orders */}
-      <WhatsAppHeadsUpBanner
-        order={headsUpOrder}
-        onClose={() => setHeadsUpOrder(null)}
-        onAccept={handleAcceptOrder}
-        driverAreaName={driverLocation?.areaName}
-        customTemplate={filter.customResponseTemplate}
-      />
 
       {/* Quick Paste & Test WhatsApp Ad Modal */}
       {isPasteModalOpen && (
