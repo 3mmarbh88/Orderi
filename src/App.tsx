@@ -1364,7 +1364,6 @@ function OrderiApp({
         if (filterRef.current.notificationsEnabled !== false && (filterRef.current.backgroundNotificationsEnabled ?? true)) {
           sendBackgroundOrderNotification(newOrder, filterRef.current);
         }
-        setHeadsUpOrder(newOrder);
         const orderKindLabel = isDestinationHunted 
           ? `🎯 صيد وجهة مرغوبة (${destinationHunt.matchedArea || newOrder.to})`
           : (passengerDetection.level === 'confirmed_passenger' ? 'طلب توصيل راكب 👥' : 'طلب بضائع 🚗');
@@ -1395,7 +1394,6 @@ function OrderiApp({
           if (filterRef.current.notificationsEnabled !== false && (filterRef.current.backgroundNotificationsEnabled ?? true)) {
             sendBackgroundOrderNotification(newOrder, filterRef.current);
           }
-          setHeadsUpOrder(newOrder);
           showToast(`⚡ وارد تلقائياً من واتساب: ${newOrder.from} ← ${newOrder.to} (${newOrder.price} د.ب)`);
         }
       }
