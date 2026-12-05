@@ -39,6 +39,8 @@ import {
   verifyPasswordResetOtp,
   resetPasswordWithVerification,
 } from '../utils/authManager';
+import { stopActiveVibrationFeedback } from '../utils/sound';
+import { markAuthEntrySilentWindow } from '../utils/authEntryVibrationGuard';
 
 function WhatsAppIcon({
   className = 'w-5 h-5',
@@ -375,6 +377,8 @@ export function AuthModal({
         );
 
       if (res.success && res.user) {
+        stopActiveVibrationFeedback();
+        markAuthEntrySilentWindow();
         setSuccessMsg(
           `أهلاً بك مجدداً، ${res.user.name}!`
         );
@@ -502,19 +506,8 @@ export function AuthModal({
       setSuccessMsg('');
       setShowBiometricScanner(true);
       setScannerStatus('scanning');
-
-      if (
-        typeof navigator !== 'undefined' &&
-        'vibrate' in navigator
-      ) {
-        try {
-          navigator.vibrate([
-            40,
-            60,
-            40,
-          ]);
-        } catch {}
-      }
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow();
 
       try {
         // Call immediately inside the click gesture so browser WebAuthn & Android BiometricPrompt activate properly
@@ -523,15 +516,8 @@ export function AuthModal({
 
         if (res.success && res.user) {
           setScannerStatus('success');
-
-          if (
-            typeof navigator !== 'undefined' &&
-            'vibrate' in navigator
-          ) {
-            try {
-              navigator.vibrate(100);
-            } catch {}
-          }
+          stopActiveVibrationFeedback();
+          markAuthEntrySilentWindow();
 
           setTimeout(() => {
             setShowBiometricScanner(false);

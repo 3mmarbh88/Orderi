@@ -20,9 +20,14 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getSharedPreferences(BackgroundRadarService.PREFS, MODE_PRIVATE)
-                .edit().putBoolean(BackgroundRadarService.KEY_LICENSED, false)
-                .putBoolean(BackgroundRadarService.KEY_ENABLED, false).apply();
+        android.content.SharedPreferences runtimePrefs =
+                getSharedPreferences(BackgroundRadarService.PREFS, MODE_PRIVATE);
+        if (!runtimePrefs.getBoolean(BackgroundRadarService.KEY_BACKGROUND_MODE, false)) {
+            runtimePrefs.edit()
+                    .putBoolean(BackgroundRadarService.KEY_LICENSED, false)
+                    .putBoolean(BackgroundRadarService.KEY_ENABLED, false)
+                    .apply();
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9001);

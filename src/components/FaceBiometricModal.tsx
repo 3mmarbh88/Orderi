@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { CaptainUser } from '../types';
 import { getCurrentUser, setCurrentUser as setStoredCurrentUser } from '../utils/authManager';
-import { playAlertTone, triggerCustomVibration } from '../utils/sound';
+import { playAlertTone, stopActiveVibrationFeedback } from '../utils/sound';
+import { markAuthEntrySilentWindow } from '../utils/authEntryVibrationGuard';
 
 interface FaceBiometricModalProps {
   isOpen: boolean;
@@ -93,8 +94,9 @@ export function FaceBiometricModal({
     setStatusText('✅ تم التحقق البيومتري من الوجه بنجاح (98%)! مرحباً بك 🇧🇭');
 
     try {
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow();
       playAlertTone('cash_register', 80);
-      triggerCustomVibration('standard', 2);
     } catch {}
 
     const user = getOrCreateCaptainUser();
@@ -366,8 +368,10 @@ export function FaceBiometricModal({
     startCamera(nextMode);
   };
 
-  // Instant fallback biometric confirmation if camera is unavailable
+  // Instant fallback biometric confirmation if camera is unavailable (strictly without vibration)
   const handleDeviceBiometricFallback = () => {
+    stopActiveVibrationFeedback();
+    markAuthEntrySilentWindow();
     setCameraError(null);
     setScanStage('analyzing');
     setStatusText('جاري التحقق عبر مفتاح الأمان البيومتري للهاتف...');

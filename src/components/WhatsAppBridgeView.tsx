@@ -18,6 +18,8 @@ import {
   Activity,
   Clock,
   MessageSquare,
+  Fingerprint,
+  X,
 } from 'lucide-react';
 import {
   BridgeSessionStatus,
@@ -26,6 +28,7 @@ import {
   setBridgeServerUrlOverride,
 } from '../utils/bridgeClient';
 import { OrderiNotificationListener, isNativeAndroid } from '../native/orderiNotificationListener';
+import { requestBiometricConfirmationForBridgeDisconnect } from '../utils/bridgeDisconnectGuard';
 
 interface WhatsAppBridgeViewProps {
   status: BridgeSessionStatus;
@@ -116,6 +119,9 @@ export function WhatsAppBridgeView({
   const [pairingRequestPending, setPairingRequestPending] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [showAdvancedServer, setShowAdvancedServer] = useState(false);
+  const [showDisconnectBiometricModal, setShowDisconnectBiometricModal] = useState(false);
+  const [isVerifyingDisconnectBiometric, setIsVerifyingDisconnectBiometric] = useState(false);
+  const [disconnectBiometricError, setDisconnectBiometricError] = useState<string | null>(null);
   const [nativeListenerStatus, setNativeListenerStatus] = useState<{ listenerEnabled: boolean; serviceConnected: boolean; pendingEventsCount: number; totalEventsIngested: number; lastError?: string | null } | null>(null);
 
   useEffect(() => {
@@ -201,12 +207,35 @@ export function WhatsAppBridgeView({
     }
   };
 
-  const handleDisconnectClick = async () => {
-    setIsSubmitting(true);
+  const handleDisconnectClick = () => {
+    setDisconnectBiometricError(null);
+    setShowDisconnectBiometricModal(true);
+  };
+
+  const handleConfirmDisconnectWithFingerprint = async () => {
+    setDisconnectBiometricError(null);
+    setIsVerifyingDisconnectBiometric(true);
     try {
-      await onDisconnect();
+      const verification = await requestBiometricConfirmationForBridgeDisconnect();
+      if (!verification.allowed) {
+        const msg =
+          verification.error ||
+          'يلزم التحقق ببصمة الإصبع لفصل حساب WhatsApp Bridge.';
+        setDisconnectBiometricError(msg);
+        onToast?.(msg);
+        return;
+      }
+
+      setIsSubmitting(true);
+      try {
+        await onDisconnect();
+        setShowDisconnectBiometricModal(false);
+        setDisconnectBiometricError(null);
+      } finally {
+        setIsSubmitting(false);
+      }
     } finally {
-      setIsSubmitting(false);
+      setIsVerifyingDisconnectBiometric(false);
     }
   };
 
@@ -283,11 +312,14 @@ export function WhatsAppBridgeView({
 
             <button
               type="button"
-              onClick={() => void handleDisconnectClick()}
-              disabled={isSubmitting || status.state === 'Disconnected'}
+              data-testid="bridge-disconnect-btn"
+              onClick={handleDisconnectClick}
+              disabled={isSubmitting || isVerifyingDisconnectBiometric || status.state === 'Disconnected'}
               className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-700 text-xs font-bold transition-colors cursor-pointer"
+              title="فصل حساب WhatsApp Bridge (يتطلب تأكيد بصمة الإصبع)"
             >
-              <Unlink className="w-4 h-4" />
+              <Fingerprint className="w-4 h-4 shrink-0" />
+              <Unlink className="w-3.5 h-3.5 shrink-0" />
               <span>فصل الحساب</span>
             </button>
           </div>
@@ -591,6 +623,92 @@ export function WhatsAppBridgeView({
           </li>
         </ul>
       </div>
+
+      {/* Fingerprint Verification Modal before Disconnecting WhatsApp Bridge */}
+      {showDisconnectBiometricModal && (
+        <div
+          data-testid="bridge-disconnect-biometric-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          onClick={() => {
+            if (!isVerifyingDisconnectBiometric && !isSubmitting) {
+              setShowDisconnectBiometricModal(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <Fingerprint className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    تأكيد فصل حساب WhatsApp Bridge بالبصمة
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    حماية إلزامية لمنع فصل الجسر بالخطأ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isVerifyingDisconnectBiometric || isSubmitting}
+                onClick={() => setShowDisconnectBiometricModal(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+              يبقى WhatsApp Bridge متصلاً دائماً حتى عند إغلاق البرنامج. لفصل الحساب وإلغاء الربط نهائياً، يرجى تأكيد هويتك عبر{' '}
+              <strong>بصمة الإصبع المسجلة في الهاتف</strong>.
+            </p>
+
+            {disconnectBiometricError && (
+              <div
+                data-testid="bridge-disconnect-biometric-error"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800 flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{disconnectBiometricError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="bridge-disconnect-biometric-confirm-btn"
+                disabled={isVerifyingDisconnectBiometric || isSubmitting}
+                onClick={() => void handleConfirmDisconnectWithFingerprint()}
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs sm:text-sm font-black transition-colors cursor-pointer"
+              >
+                <Fingerprint className={`w-4 h-4 ${isVerifyingDisconnectBiometric ? 'animate-pulse' : ''}`} />
+                <span>
+                  {isVerifyingDisconnectBiometric
+                    ? 'جاري التحقق ببصمة الإصبع...'
+                    : isSubmitting
+                    ? 'جاري فصل الحساب...'
+                    : 'تأكيد الفصل ببصمة الإصبع'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isVerifyingDisconnectBiometric || isSubmitting}
+                onClick={() => setShowDisconnectBiometricModal(false)}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              >
+                إلغاء وإبقاء الاتصال
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

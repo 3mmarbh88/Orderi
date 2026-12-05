@@ -435,7 +435,7 @@ export function playExcellentAlertSound(volume: number = 85) {
 let activeVibrationTimers: ReturnType<typeof setTimeout>[] = [];
 let activeHapticNodes: AudioNode[] = [];
 
-function stopActiveVibrationFeedback() {
+export function stopActiveVibrationFeedback() {
   activeVibrationTimers.forEach((timerId) => clearTimeout(timerId));
   activeVibrationTimers = [];
   activeHapticNodes.forEach((node) => {

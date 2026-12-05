@@ -314,8 +314,20 @@ public class NotificationListenerPlugin extends Plugin {
     @PluginMethod
     public void moveToBackground(PluginCall call) {
         try {
-            getContext().getSharedPreferences(BackgroundRadarService.PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(BackgroundRadarService.KEY_ENABLED, true).apply();
+            android.content.SharedPreferences prefs = getContext()
+                    .getSharedPreferences(BackgroundRadarService.PREFS, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putBoolean(BackgroundRadarService.KEY_ENABLED, true)
+                    .putBoolean(BackgroundRadarService.KEY_BACKGROUND_MODE, true)
+                    .apply();
+            if (prefs.getBoolean(BackgroundRadarService.KEY_LICENSED, false)) {
+                Intent service = new Intent(getContext(), BackgroundRadarService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    getContext().startForegroundService(service);
+                } else {
+                    getContext().startService(service);
+                }
+            }
             if (getActivity() != null) {
                 getActivity().moveTaskToBack(true);
             }

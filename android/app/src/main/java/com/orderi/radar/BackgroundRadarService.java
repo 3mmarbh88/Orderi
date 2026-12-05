@@ -14,6 +14,7 @@ public class BackgroundRadarService extends Service {
     public static final String PREFS = "orderi_runtime";
     public static final String KEY_ENABLED = "background_radar_enabled";
     public static final String KEY_LICENSED = "official_license_active";
+    public static final String KEY_BACKGROUND_MODE = "background_mode_active";
     public static final String KEY_BRIDGE_KEEPALIVE_URL = "bridge_keepalive_url";
     private static final String CHANNEL_ID = "orderi_background_radar";
     private static final int NOTIFICATION_ID = 74021;
@@ -51,7 +52,7 @@ public class BackgroundRadarService extends Service {
             } catch (Exception ignored) {
                 // Silent keep-alive failure; next tick retries cleanly
             }
-        }, 60, 240, java.util.concurrent.TimeUnit.SECONDS);
+        }, 30, 90, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private void stopKeepAliveScheduler() {

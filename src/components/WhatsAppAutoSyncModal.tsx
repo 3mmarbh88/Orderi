@@ -20,6 +20,7 @@ import {
   Unlink,
   Wifi,
   WifiOff,
+  Fingerprint,
 } from 'lucide-react';
 import { CaptainUser } from '../types';
 import {
@@ -27,6 +28,7 @@ import {
   createInitialBridgeStatus,
   orderiBridgeClient,
 } from '../utils/bridgeClient';
+import { requestBiometricConfirmationForBridgeDisconnect } from '../utils/bridgeDisconnectGuard';
 import { 
   getWhatsAppListenerStatus, 
   openWhatsAppListenerSettings, 
@@ -601,12 +603,21 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   const handleBridgeDisconnect = async () => {
     setBridgeSubmitting(true);
     try {
+      const verification = await requestBiometricConfirmationForBridgeDisconnect();
+      if (!verification.allowed) {
+        onShowToast(
+          verification.error ||
+            'يلزم التحقق ببصمة الإصبع لفصل حساب WhatsApp Bridge.'
+        );
+        return;
+      }
+
       if (onDisconnectBridge) {
         await onDisconnectBridge();
       } else {
         await orderiBridgeClient.disconnect(true);
       }
-      onShowToast('تم فصل جلسة WhatsApp Messenger بأمان');
+      onShowToast('تم فصل جلسة WhatsApp Messenger بأمان بعد التحقق بالبصمة');
     } catch (err: any) {
       onShowToast(err?.message || 'تعذر فصل الجلسة');
     } finally {
@@ -908,8 +919,10 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
                         disabled={bridgeSubmitting}
                         onClick={() => void handleBridgeDisconnect()}
                         data-testid="modal-bridge-disconnect-btn"
+                        title="فصل حساب WhatsApp Bridge (يتطلب تأكيد بصمة الإصبع)"
                         className="flex-1 sm:flex-none min-h-[42px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
+                        <Fingerprint className="w-3.5 h-3.5" />
                         <Unlink className="w-3.5 h-3.5" />
                         <span>فصل الحساب</span>
                       </button>

@@ -162,6 +162,7 @@ export class WhatsAppBridgeSupervisor {
   private readonly sessions = new Map<string, UserSessionRecord>();
   private readonly maxRecentMessagesPerUser = 150;
   private readonly watchdogTimer: ReturnType<typeof setInterval>;
+  private isShuttingDown = false;
 
   constructor(options?: {
     stateDir?: string;
@@ -419,6 +420,10 @@ export class WhatsAppBridgeSupervisor {
         record.pendingSends.delete(reqId);
       }
 
+      if (this.isShuttingDown) {
+        return;
+      }
+
       if (record.autoResume && record.status.state !== 'Session Expired' && record.status.state !== 'Disconnected') {
         this.updateStatus(record, {
           state: 'Reconnecting',
@@ -427,7 +432,7 @@ export class WhatsAppBridgeSupervisor {
           errorMessage: 'إعادة تشغيل خدمة WhatsApp Bridge المعزولة تلقائياً...',
         });
         setTimeout(() => {
-          if (record.autoResume && !record.worker) {
+          if (!this.isShuttingDown && record.autoResume && !record.worker) {
             this.resumeSession(record.userId);
           }
         }, 2500);
@@ -1004,9 +1009,11 @@ export class WhatsAppBridgeSupervisor {
   }
 
   public shutdownAll(): void {
+    this.isShuttingDown = true;
     clearInterval(this.watchdogTimer);
     for (const record of this.sessions.values()) {
-      record.autoResume = false;
+      // Preserve record.autoResume on disk so connected WhatsApp Bridge sessions
+      // automatically resume after a server restart without requiring re-pairing.
       if (record.pairingStartupTimer) {
         clearTimeout(record.pairingStartupTimer);
         record.pairingStartupTimer = null;

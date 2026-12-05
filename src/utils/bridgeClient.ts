@@ -190,6 +190,7 @@ class OrderiBridgeClient {
   private wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private wsPongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+  private backgroundSyncTimer: ReturnType<typeof setInterval> | null = null;
   private wsReconnectAttempt = 0;
   private lastWsActivityAt = 0;
   private sessionExpiredNotified = false;
@@ -289,17 +290,37 @@ class OrderiBridgeClient {
   private startKeepAliveLoop(): void {
     this.stopKeepAliveLoop();
     if (typeof window === 'undefined') return;
-    // Periodic lightweight Cloud Run keep-alive while the app is open
+    // Periodic lightweight keep-alive (90s) to keep persistent WhatsApp Bridge warm
+    // even while the app runs in the background or screen is locked.
     this.keepAliveTimer = setInterval(() => {
       if (!this.enabled) return;
       void this.sendKeepAlivePing();
-    }, 4 * 60 * 1000);
+    }, 90 * 1000);
+
+    // Continuous background catch-up loop (15s) so new orders AND closure/deletion
+    // messages ("تم" / "انحجز") are still ingested immediately even if a mobile OS
+    // throttles or briefly suspends the foreground WebSocket.
+    this.backgroundSyncTimer = setInterval(() => {
+      if (!this.enabled) return;
+      const wsDead =
+        !this.ws ||
+        this.ws.readyState === WebSocket.CLOSED ||
+        this.ws.readyState === WebSocket.CLOSING;
+      if (wsDead) {
+        void this.syncAndConnectWs();
+      }
+      void this.catchUpMissedMessages();
+    }, 15 * 1000);
   }
 
   private stopKeepAliveLoop(): void {
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
+    }
+    if (this.backgroundSyncTimer) {
+      clearInterval(this.backgroundSyncTimer);
+      this.backgroundSyncTimer = null;
     }
   }
 

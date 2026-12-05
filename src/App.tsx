@@ -50,8 +50,13 @@ import {
   playAlertTone, 
   playExcellentAlertSound, 
   triggerCustomVibration,
+  stopActiveVibrationFeedback,
   unlockAudio
 } from './utils/sound';
+import {
+  isAuthEntryVibrationSuppressed,
+  markAuthEntrySilentWindow,
+} from './utils/authEntryVibrationGuard';
 import { parseWhatsAppOrderText } from './utils/orderParser';
 import { Header } from './components/Header';
 import { HeroRadar } from './components/HeroRadar';
@@ -76,7 +81,14 @@ import { SpiderControlCenter } from './components/SpiderControlCenter';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { recordSpiderEvent, updateSpiderStats } from './utils/spiderCrawler';
 import { DiscoveredGroupLink, CaptainUser } from './types';
-import { getCurrentUser, setCurrentUser as setStoredCurrentUser, isProgramActivated, normalizeBahrainPhone, checkServerSubscription, getAuthToken } from './utils/authManager';
+import { getCurrentUser, setCurrentUser as setStoredCurrentUser, isProgramActivated, normalizeBahrainPhone, checkServerSubscription, getAuthToken, logout } from './utils/authManager';
+import {
+  markAuthenticatedSession,
+  clearAuthenticatedSession,
+  hasPersistedActiveSession,
+  setBackgroundModeActive,
+  isBackgroundModeActive,
+} from './utils/persistentSessionManager';
 import { FocusedOrderDetailModal } from './components/FocusedOrderDetailModal';
 import { OrderAwardedCelebrationModal } from './components/OrderAwardedCelebrationModal';
 import { MonthlyCommitmentsModal } from './components/MonthlyCommitmentsModal';
@@ -422,7 +434,8 @@ function OrderiApp({
 
   // Pull-to-refresh: re-read pending native WhatsApp events and refresh the
   // locally stored radar feed without creating duplicates.
-  const refreshRadar = async () => {
+  const refreshRadar = async (isInitialLoad: unknown = false) => {
+    const silentInitialBatch = isInitialLoad === true;
     if (!isActivatedRef.current || isRadarRefreshing) return;
     setIsRadarRefreshing(true);
     showToast('🔄 جاري تحديث وجلب أحدث طلبات الواتساب...');
@@ -464,7 +477,7 @@ function OrderiApp({
           if (json.success && Array.isArray(json.orders)) {
             json.orders.forEach((ord: any) => {
               try {
-                handleProcessIncomingRawOrder(ord, false);
+                handleProcessIncomingRawOrder(ord, silentInitialBatch);
               } catch (ordErr) {
                 console.warn('[Orderi] Error processing incoming server order:', ordErr);
               }
@@ -683,7 +696,10 @@ function OrderiApp({
 
   // 7. Captain User Authentication & Licensing State
   const [currentUser, setCurrentUser] = useState<CaptainUser | null>(() => getCurrentUser());
-  const [licenseVerified, setLicenseVerified] = useState(false);
+  const [licenseVerified, setLicenseVerified] = useState<boolean>(() => {
+    const existing = getCurrentUser();
+    return Boolean(existing && isProgramActivated(existing));
+  });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalInitialTab, setAuthModalInitialTab] = useState<'login' | 'register' | 'activate'>('login');
 
@@ -693,6 +709,9 @@ function OrderiApp({
   };
 
   const handleAuthSuccess = (user: CaptainUser) => {
+    stopActiveVibrationFeedback();
+    markAuthEntrySilentWindow();
+    markAuthenticatedSession();
     setCurrentUser(user);
     setStoredCurrentUser(user);
     showToast(`أهلاً بك ${user.name}! ${user.isActivated ? 'الترخيص نشط 🇧🇭' : ''}`);
@@ -702,6 +721,9 @@ function OrderiApp({
   const [isAppTerminated, setIsAppTerminated] = useState(false);
 
   const handleLogout = () => {
+    clearAuthenticatedSession();
+    setBackgroundModeActive(false);
+    logout();
     setIsAppTerminated(true);
     setStoredCurrentUser(null);
     setCurrentUser(null);
@@ -729,21 +751,34 @@ function OrderiApp({
     }
   }, [currentUser]);
 
-  // A cached account is never sufficient: a fresh official subscription response is required.
+  // Continuously revalidate subscription with the official server without tearing down
+  // an already-verified session during startup, backgrounding, or transient network blips.
   useEffect(() => {
     let mounted = true;
     let interval: number | null = null;
     const verifyLicense = async () => {
-      if (!currentUser?.id) { if (mounted) setLicenseVerified(false); return; }
+      if (!currentUser?.id) {
+        if (mounted) setLicenseVerified(false);
+        return;
+      }
       try {
         const result = await checkServerSubscription();
         if (!mounted) return;
         const latestUser = result.user || getCurrentUser();
         if (latestUser) setCurrentUser(latestUser);
-        setLicenseVerified(Boolean(result.success && result.active && latestUser && isProgramActivated(latestUser)));
-      } catch { if (mounted) setLicenseVerified(false); }
+        if (result.success) {
+          setLicenseVerified(Boolean(result.active && latestUser && isProgramActivated(latestUser)));
+        }
+      } catch {
+        // Keep current verified status during temporary offline/background network blips
+        if (mounted && !isProgramActivated(currentUserRef.current)) {
+          setLicenseVerified(false);
+        }
+      }
     };
-    setLicenseVerified(false);
+    if (!currentUser?.id || !isProgramActivated(currentUser)) {
+      setLicenseVerified(false);
+    }
     void verifyLicense();
     interval = window.setInterval(verifyLicense, 5 * 60 * 1000);
     const onFocus = () => { if (document.visibilityState === 'visible') void verifyLicense(); };
@@ -921,9 +956,10 @@ function OrderiApp({
     return () => window.clearInterval(sweepTimer);
   }, [filter.monitorArchivedGroups, filter.autoArchivedChatsPolling, filter.archivedPollingIntervalMinutes]);
 
-  // Initial mount: load recent WhatsApp orders immediately into radar
+  // Initial mount: load recent WhatsApp orders immediately into radar without triggering entry alerts/vibration
   useEffect(() => {
-    void refreshRadar();
+    markAuthEntrySilentWindow();
+    void refreshRadar(true);
   }, []);
 
   // Reference to prevent duplicate sounds
@@ -1337,7 +1373,7 @@ function OrderiApp({
         if (filterRef.current.soundEnabled) {
           playExcellentAlertSound(filterRef.current.soundVolume ?? 85);
         }
-        if (filterRef.current.vibrationEnabled) {
+        if (filterRef.current.vibrationEnabled && !isAuthEntryVibrationSuppressed()) {
           triggerCustomVibration('urgent', 3, true);
         }
         if (filterRef.current.notificationsEnabled !== false && (filterRef.current.backgroundNotificationsEnabled ?? true)) {
@@ -1349,14 +1385,14 @@ function OrderiApp({
           if (filterRef.current.soundEnabled) {
             playExcellentAlertSound(filterRef.current.soundVolume ?? 85);
           }
-          if (filterRef.current.vibrationEnabled) {
+          if (filterRef.current.vibrationEnabled && !isAuthEntryVibrationSuppressed()) {
             triggerCustomVibration(filterRef.current.vibrationPattern || 'standard', filterRef.current.vibrationIntensity ?? 2, true);
           }
         } else {
           if (filterRef.current.soundEnabled) {
             playAlertTone(filterRef.current.alertTone || 'chime', filterRef.current.soundVolume ?? 80, filterRef.current.customSoundDataUrl);
           }
-          if (filterRef.current.vibrationEnabled) {
+          if (filterRef.current.vibrationEnabled && !isAuthEntryVibrationSuppressed()) {
             triggerCustomVibration(filterRef.current.vibrationPattern || 'standard', filterRef.current.vibrationIntensity ?? 2, false);
           }
         }
@@ -2169,12 +2205,14 @@ function OrderiApp({
   const processIncomingBridgeOrderRef = useRef(handleProcessIncomingRawOrder);
   processIncomingBridgeOrderRef.current = handleProcessIncomingRawOrder;
 
-  // Dedicated WhatsApp Web Bridge (Baileys) WebSocket + REST lifecycle
+  // Dedicated WhatsApp Web Bridge (Baileys) WebSocket + REST lifecycle.
+  // Never automatically disconnect/logout the server-side Bridge session when closing
+  // the app or pausing locally — Bridge stays always connected until explicitly
+  // disconnected via fingerprint confirmation ("فصل الحساب").
   useEffect(() => {
     const enabled = filter.whatsAppBridgeEnabled !== false;
     if (!isActivated || !enabled) {
       orderiBridgeClient.start(false);
-      if (!isActivated) void orderiBridgeClient.disconnect(true).catch(() => {});
       return;
     }
 
@@ -2641,55 +2679,113 @@ function OrderiApp({
     }
   };
 
+  // Full background reconciliation loop: keeps fetching orders, closing/deleting
+  // taken orders, and draining native/Bridge events identically to foreground mode.
+  const refreshRadarRef = useRef(refreshRadar);
+  refreshRadarRef.current = refreshRadar;
+  useEffect(() => {
+    if (!isActivated || !liveRadarActive) return;
+
+    if (isBackgroundModeActive()) {
+      startBackgroundHeartbeat();
+    }
+
+    const bgSyncInterval = window.setInterval(() => {
+      if (!isActivatedRef.current) return;
+      if (document.visibilityState === 'hidden' || isBackgroundModeActive()) {
+        void refreshRadarRef.current(true);
+        if (filterRef.current.whatsAppBridgeEnabled !== false) {
+          void orderiBridgeClient.resumeFromWakeup();
+        }
+      }
+    }, 20_000);
+
+    const handleVisibilityResume = () => {
+      if (document.visibilityState === 'visible' && isActivatedRef.current) {
+        void refreshRadarRef.current(true);
+        if (filterRef.current.whatsAppBridgeEnabled !== false) {
+          void orderiBridgeClient.resumeFromWakeup();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+    return () => {
+      window.clearInterval(bgSyncInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+    };
+  }, [isActivated, liveRadarActive]);
+
   const handleRunInBackground = async () => {
     if (!isActivated) {
       showToast('🔒 التشغيل في الخلفية متوقف حتى اعتماد الترخيص الرسمي.');
       setIsBarrierDismissed(false);
       return;
     }
-    // 1. تفعيل الرادار فوراً لمواصلة رصد الطلبات في الخلفية
+    // 1. تثبيت جلسة العمل في الخلفية دون إغلاق التطبيق أو طلب تسجيل الدخول مجدداً
+    markAuthenticatedSession();
+    setBackgroundModeActive(true);
+
+    // 2. تفعيل الرادار فوراً لمواصلة رصد الطلبات وحذف المغلق منها في الخلفية كالشاشة الأمامية
     if (!liveRadarActive) {
       setLiveRadarActive(true);
     }
 
-    // 2. تفعيل الإشعارات بالخلفية لضمان عمل الرادار والإشعارات معاً
-    if (filter.notificationsEnabled === false || filter.backgroundNotificationsEnabled === false) {
-      const updatedFilter: OrderFilter = {
-        ...filter,
-        notificationsEnabled: true,
-        backgroundNotificationsEnabled: true,
-      };
-      setFilter(updatedFilter);
+    // 3. ضمان تفعيل الإشعارات و WhatsApp Bridge والإغلاق التلقائي للطلبات بالخلفية
+    const needsFilterSync =
+      filter.notificationsEnabled === false ||
+      filter.backgroundNotificationsEnabled === false ||
+      filter.whatsAppBridgeEnabled === false ||
+      filter.autoCloseOrdersEnabled === false;
+    const effectiveFilter: OrderFilter = needsFilterSync
+      ? {
+          ...filter,
+          notificationsEnabled: true,
+          backgroundNotificationsEnabled: true,
+          whatsAppBridgeEnabled: true,
+          autoCloseOrdersEnabled: true,
+        }
+      : filter;
+    if (needsFilterSync) {
+      setFilter(effectiveFilter);
       try {
-        localStorage.setItem('orderi_filter_settings', JSON.stringify(updatedFilter));
+        localStorage.setItem('orderi_filter_settings', JSON.stringify(effectiveFilter));
       } catch {}
-      syncNativeFilter(updatedFilter, driverLocation);
     }
+    syncNativeFilter(effectiveFilter, driverLocation);
 
-    // تهيئة الصوت لفك قيود المتصفح وتمكين التنبيهات الصوتية في الخلفية
+    // 4. إبقاء اتصال WhatsApp Bridge والصوت ونبض الخلفية في وضع التشغيل الكامل
+    orderiBridgeClient.start(true);
+    void orderiBridgeClient.resumeFromWakeup();
     primeBackgroundAudio();
     startBackgroundHeartbeat();
 
-    // 3. طلب إذن الإشعارات إذا لم يتم منحه مسبقاً
+    // 5. طلب إذن الإشعارات إذا لم يتم منحه مسبقاً
     try {
       await requestNotificationPermission();
     } catch {}
 
-    // 4. إرسال إشعار تأكيد للرادار في الخلفية
+    // 6. إرسال إشعار تأكيد للعمل الكامل في الخلفية
     if (isNotificationSupported() && Notification.permission === 'granted' && !isInIframe()) {
       try {
-        new Notification('🟢 رادار أورداري والإشعارات نشطة في الخلفية', {
-          body: 'نظام المراقبة يعمل في الخلفية وسيقوم بتنبيهك بالصوت والاهتزاز فور وصول أي طلب مطابق.',
+        new Notification('🟢 Orderi يعمل بالكامل في الخلفية', {
+          body: 'يتم جلب الطلبات وحذف الطلبات المحجوزة وإبقاء WhatsApp Bridge متصلاً دون الحاجة لتسجيل الدخول مجدداً.',
           icon: '/pwa-192x192.png',
           tag: 'orderi-bg-ready',
         });
       } catch {}
     }
 
-    showToast('تم تفعيل الرادار والإشعارات في الخلفية وتصغير التطبيق ⚡🟢');
+    showToast('تم تشغيل Orderi بالكامل في الخلفية (جلب وحذف الطلبات + Bridge متصل دون تسجيل دخول ثانٍ) ⚡🟢');
 
-    // 4. إغلاق / إخفاء التطبيق إلى الخلفية على أندرويد (moveTaskToBack)
+    // 7. نقل التطبيق للخلفية على أندرويد دون إغلاقه (moveTaskToBack + Foreground Service)
     if (isNativeAndroid()) {
+      try {
+        const licensePlugin = (window as any)?.Capacitor?.Plugins?.OrderiLicense;
+        if (licensePlugin?.setLicenseState) {
+          await licensePlugin.setLicenseState({ active: true });
+        }
+      } catch {}
       try {
         await OrderiNotificationListener.moveToBackground();
       } catch (err) {
@@ -4581,9 +4677,9 @@ function OrderiApp({
  * never by the browser WebView.
  */
 export default function App() {
-  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [authenticated, setAuthenticated] = useState<boolean>(() => hasPersistedActiveSession());
+  const [showSplash, setShowSplash] = useState<boolean>(() => !hasPersistedActiveSession());
   const [showFaceModal, setShowFaceModal] = useState<boolean>(false);
-  const [authenticated, setAuthenticated] = useState<boolean>(false);
   const [androidPermissionsReady, setAndroidPermissionsReady] = useState<boolean>(() => !Capacitor.isNativePlatform());
   const [currentUser, setCurrentUser] = useState<CaptainUser | null>(
     () => getCurrentUser()
@@ -4610,6 +4706,9 @@ export default function App() {
   }, []);
 
   const handleAuthSuccess = (user: CaptainUser) => {
+    stopActiveVibrationFeedback();
+    markAuthEntrySilentWindow();
+    markAuthenticatedSession();
     setStoredCurrentUser(user);
     setCurrentUser(user);
     setAuthenticated(true);

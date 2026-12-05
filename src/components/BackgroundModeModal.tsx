@@ -293,18 +293,19 @@ export const BackgroundModeModal: React.FC<BackgroundModeModalProps> = ({
                   <BellRing className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">تشغيل الرادار وإخفاء التطبيق</h4>
+                  <h4 className="text-sm font-bold text-slate-900">تشغيل Orderi بالكامل في الخلفية</h4>
                   <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                    يخفي Orderi الآن ويترك مستمع واتساب يعمل في الخلفية. ستظهر إشعارات منبثقة عند وصول طلب مطابق.
+                    يعمل البرنامج كاملاً في الخلفية كالشاشة الأمامية (جلب الطلبات، حذف الطلبات المحجوزة تلقائياً، وإبقاء WhatsApp Bridge متصلاً) دون إغلاق التطبيق أو طلب تسجيل الدخول مرة ثانية.
                   </p>
                 </div>
               </div>
               <button
+                data-testid="modal-run-in-background-btn"
                 onClick={async () => {
                   await onRunInBackground();
-                  onShowToast('تم إخفاء Orderi وتشغيل الرادار في الخلفية ✅');
+                  onShowToast('تم تشغيل Orderi بالكامل في الخلفية دون إغلاق أو إعادة تسجيل دخول ✅');
                 }}
-                className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all"
+                className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all cursor-pointer"
               >
                 تشغيل في الخلفية
               </button>
