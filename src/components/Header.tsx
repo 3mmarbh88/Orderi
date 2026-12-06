@@ -490,25 +490,26 @@ export function Header({
           aria-hidden={!isQuickActionBarOpen}
           className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
             isQuickActionBarOpen
-              ? 'grid-rows-[1fr] opacity-100 border-t border-slate-200/80 bg-gradient-to-b from-slate-50/95 to-white/95 shadow-[0_10px_24px_-14px_rgba(15,23,42,0.18)]'
-              : 'grid-rows-[0fr] opacity-0 pointer-events-none border-t border-transparent'
+              ? 'grid-rows-[1fr] opacity-100 border-t border-slate-200/80 bg-gradient-to-b from-slate-50/95 via-white to-white shadow-[0_12px_28px_-14px_rgba(15,23,42,0.18)]'
+              : 'grid-rows-[0fr] opacity-0 pointer-events-none border-t-0'
           }`}
         >
           <div className="overflow-hidden">
             <div
-              className={`max-w-[1600px] mx-auto px-2.5 sm:px-4 lg:px-5 py-2.5 transition-transform duration-300 ease-out ${
-                isQuickActionBarOpen ? 'translate-y-0' : '-translate-y-2'
+              className={`max-w-[1600px] mx-auto px-2.5 sm:px-4 lg:px-5 py-2.5 transition-all duration-300 ease-out ${
+                isQuickActionBarOpen ? 'translate-y-0 scale-100' : '-translate-y-2 scale-[0.99]'
               }`}
             >
-              <div className="flex flex-wrap items-stretch md:items-center gap-1.5 sm:gap-2.5">
+              <div className="grid grid-cols-3 md:flex md:flex-wrap items-stretch md:items-center gap-1.5 sm:gap-2.5">
                 {/* 1. GPS Location & Live Vehicle Tracking */}
-                <div className="flex items-stretch gap-1.5 flex-1 min-w-[calc(33.333%-0.25rem)] md:flex-none md:min-w-[210px]">
+                <div className="flex items-stretch gap-1.5 md:flex-none md:min-w-[230px]">
                   <button
                     type="button"
+                    data-testid="quick-action-gps"
                     tabIndex={isQuickActionBarOpen ? 0 : -1}
                     onClick={onRequestGps}
                     title={isCarTrackingActive ? "تتبع حركة السيارة نشط: انقر لتحديث موقعك الآن عبر GPS" : "تحديد وتحديث موقعك الحالي عبر GPS"}
-                    className={`flex-1 min-h-[42px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
+                    className={`flex-1 min-h-[44px] flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
                       isCarTrackingActive
                         ? 'bg-gradient-to-r from-emerald-50 to-teal-50 text-emerald-950 border-emerald-300 hover:bg-emerald-100/80 ring-1 ring-emerald-400/25'
                         : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-300'
@@ -519,11 +520,16 @@ export function Header({
                     ) : (
                       <MapPin className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${isGpsLoading ? 'animate-bounce text-amber-600' : 'text-emerald-600'}`} />
                     )}
-                    <span className="truncate font-bold">
-                      {isGpsLoading ? 'تحديد...' : (carSpeedKmh > 10 ? `${carSpeedKmh} كم/س` : driverLocation?.areaName || 'موقعي')}
-                    </span>
+                    <div className="min-w-0 text-right">
+                      <span className="truncate font-black block leading-tight">
+                        {isGpsLoading ? 'تحديد...' : (carSpeedKmh > 10 ? `${carSpeedKmh} كم/س` : driverLocation?.areaName || 'تحديث موقعي')}
+                      </span>
+                      <span className="hidden sm:block text-[10px] text-emerald-700/80 font-medium truncate">
+                        تحديد وتحديث موقعك الحالي
+                      </span>
+                    </div>
                     {isCarTrackingActive && (
-                      <span className="hidden sm:inline-flex relative h-2 w-2 shrink-0">
+                      <span className="hidden sm:inline-flex relative h-2 w-2 shrink-0 mr-auto">
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                         <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                       </span>
@@ -536,7 +542,7 @@ export function Header({
                       tabIndex={isQuickActionBarOpen ? 0 : -1}
                       onClick={onToggleCarTracking}
                       title={isCarTrackingActive ? "إيقاف تتبع حركة السيارة" : "تشغيل تتبع حركة السيارة (يتغير موقعك تلقائياً كلما تحركت)"}
-                      className={`hidden sm:flex min-h-[42px] w-10 items-center justify-center rounded-xl border text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0 ${
+                      className={`hidden sm:flex min-h-[44px] w-10 items-center justify-center rounded-xl border text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0 ${
                         isCarTrackingActive
                           ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 shadow-xs'
                           : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-100'
@@ -551,22 +557,28 @@ export function Header({
                 {onOpenAutoSyncModal && (
                   <button
                     type="button"
+                    data-testid="quick-action-whatsapp"
                     tabIndex={isQuickActionBarOpen ? 0 : -1}
                     onClick={onOpenAutoSyncModal}
                     title="ربط واتساب وقراءة الإشعارات"
-                    className={`flex-1 min-w-[calc(33.333%-0.25rem)] md:flex-none md:min-w-[180px] min-h-[42px] flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
+                    className={`md:flex-none md:min-w-[210px] min-h-[44px] flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
                       isWhatsAppConnected
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-emerald-600/20'
                         : 'bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300'
                     }`}
                   >
                     <QrCode className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${isWhatsAppConnected ? 'text-white' : 'text-emerald-600'}`} />
-                    <span className="relative flex h-1.5 w-1.5 sm:h-2 sm:w-2 shrink-0">
+                    <div className="min-w-0 text-right">
+                      <span className="whitespace-nowrap truncate font-black block leading-tight">
+                        {isWhatsAppConnected ? 'واتساب متصل' : 'ربط واتساب'}
+                      </span>
+                      <span className={`hidden sm:block text-[10px] font-medium truncate ${isWhatsAppConnected ? 'text-emerald-100' : 'text-slate-500'}`}>
+                        ربط واتساب وقراءة الإشعارات
+                      </span>
+                    </div>
+                    <span className="relative flex h-1.5 w-1.5 sm:h-2 sm:w-2 shrink-0 sm:mr-auto">
                       <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isWhatsAppConnected || isStreamConnected ? 'bg-emerald-300 opacity-75' : 'bg-amber-400 opacity-75'}`} />
                       <span className={`relative inline-flex rounded-full h-1.5 w-1.5 sm:h-2 sm:w-2 ${isWhatsAppConnected || isStreamConnected ? (isWhatsAppConnected ? 'bg-white' : 'bg-emerald-500') : 'bg-amber-500'}`} />
-                    </span>
-                    <span className="whitespace-nowrap truncate">
-                      {isWhatsAppConnected ? 'واتساب متصل' : 'ربط واتساب'}
                     </span>
                   </button>
                 )}
@@ -575,11 +587,12 @@ export function Header({
                 {onMarkAllWhatsAppAsRead && (
                   <button
                     type="button"
+                    data-testid="quick-action-mark-all-read"
                     tabIndex={isQuickActionBarOpen ? 0 : -1}
                     onClick={handleMarkReadClick}
                     disabled={isMarkingInternal}
                     title="تحديد الكل وقراءة جميع قروبات الواتساب بما فيها المؤرشفة"
-                    className={`flex-1 min-w-[calc(33.333%-0.25rem)] md:flex-none md:min-w-[170px] min-h-[42px] flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
+                    className={`md:flex-none md:min-w-[225px] min-h-[44px] flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all active:scale-95 cursor-pointer shadow-2xs ${
                       justMarked
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-300 ring-1 ring-emerald-400/40'
                         : isMarkingInternal
@@ -592,9 +605,14 @@ export function Header({
                     ) : (
                       <CheckCheck className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${justMarked ? 'text-emerald-600' : 'text-emerald-400'}`} />
                     )}
-                    <span className="whitespace-nowrap truncate font-bold">
-                      {isMarkingInternal ? 'جاري...' : justMarked ? 'مقروءة ✓✓' : 'قراءة الكل'}
-                    </span>
+                    <div className="min-w-0 text-right">
+                      <span className="whitespace-nowrap truncate font-black block leading-tight">
+                        {isMarkingInternal ? 'جاري...' : justMarked ? 'مقروءة ✓✓' : 'قراءة الكل'}
+                      </span>
+                      <span className={`hidden sm:block text-[10px] font-medium truncate ${justMarked ? 'text-emerald-700' : isMarkingInternal ? 'text-slate-500' : 'text-slate-300'}`}>
+                        جميع القروبات بما فيها المؤرشفة
+                      </span>
+                    </div>
                   </button>
                 )}
 

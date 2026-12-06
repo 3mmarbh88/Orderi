@@ -1,6 +1,7 @@
 import { AlertToneId, VibrationPatternId } from '../types';
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { isAuthEntryVibrationSuppressed } from './authEntryVibrationGuard';
 
 /**
  * Advanced Sound Synthesizer & Audio Player using Web Audio API and HTML5 Audio
@@ -545,8 +546,14 @@ export function playHapticFeedbackTone(durations: number[], intensity = 2) {
 export function triggerCustomVibration(
   pattern: VibrationPatternId = 'standard',
   intensity: number = 2, // 1: subtle, 2: medium, 3: heavy
-  isExcellent = false
+  isExcellent = false,
+  options?: { bypassAuthSilentWindow?: boolean }
 ): number {
+  if (!options?.bypassAuthSilentWindow && isAuthEntryVibrationSuppressed()) {
+    stopActiveVibrationFeedback();
+    return 0;
+  }
+
   const preset = VIBRATION_PRESETS.find((p) => p.id === pattern) || VIBRATION_PRESETS[0];
   const durations = isExcellent ? [150, 80, 200, 80, 280] : preset.durations;
 

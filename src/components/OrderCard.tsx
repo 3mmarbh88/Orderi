@@ -31,6 +31,7 @@ import {
   Volume2
 } from 'lucide-react';
 import { ParsedOrder } from '../types';
+import { isAuthEntryVibrationSuppressed } from '../utils/authEntryVibrationGuard';
 import { MatcherLocation } from '../utils/matcher';
 import { AIMatchModal } from './AIMatchModal';
 import { findLandmarkByName } from '../data/bahrainLandmarks';
@@ -124,7 +125,7 @@ export function OrderCard({
 
       if (Math.abs(deltaX) >= SWIPE_THRESHOLD && !hasTriggeredHapticRef.current) {
         hasTriggeredHapticRef.current = true;
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        if (typeof navigator !== 'undefined' && navigator.vibrate && !isAuthEntryVibrationSuppressed()) {
           navigator.vibrate(25);
         }
       } else if (Math.abs(deltaX) < SWIPE_THRESHOLD && hasTriggeredHapticRef.current) {
@@ -141,7 +142,7 @@ export function OrderCard({
       setIsExiting(true);
       const exitDirection = dragOffset > 0 ? 600 : -600;
       setDragOffset(exitDirection);
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      if (typeof navigator !== 'undefined' && navigator.vibrate && !isAuthEntryVibrationSuppressed()) {
         navigator.vibrate([20, 35]);
       }
       setTimeout(() => {

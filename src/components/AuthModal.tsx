@@ -330,6 +330,8 @@ export function AuthModal({
 
   useEffect(() => {
     if (isOpen) {
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow(Date.now(), 5000);
       setTab(initialTab);
       setErrorMsg('');
       setSuccessMsg('');
@@ -378,12 +380,14 @@ export function AuthModal({
 
       if (res.success && res.user) {
         stopActiveVibrationFeedback();
-        markAuthEntrySilentWindow();
+        markAuthEntrySilentWindow(Date.now(), 5000);
         setSuccessMsg(
           `أهلاً بك مجدداً، ${res.user.name}!`
         );
 
         setTimeout(() => {
+          stopActiveVibrationFeedback();
+          markAuthEntrySilentWindow(Date.now(), 5000);
           onSuccess(res.user!);
           onClose();
         }, 600);
@@ -458,12 +462,16 @@ export function AuthModal({
         );
 
       if (res.success && res.user) {
+        stopActiveVibrationFeedback();
+        markAuthEntrySilentWindow(Date.now(), 5000);
         if (res.user.isActivated) {
           setSuccessMsg(
             `تم إنشاء الحساب وتفعيل الاشتراك بنجاح! أهلاً بك ${res.user.name}`
           );
 
           setTimeout(() => {
+            stopActiveVibrationFeedback();
+            markAuthEntrySilentWindow(Date.now(), 5000);
             onSuccess(res.user!);
             onClose();
           }, 700);
@@ -507,7 +515,7 @@ export function AuthModal({
       setShowBiometricScanner(true);
       setScannerStatus('scanning');
       stopActiveVibrationFeedback();
-      markAuthEntrySilentWindow();
+      markAuthEntrySilentWindow(Date.now(), 5000);
 
       try {
         // Call immediately inside the click gesture so browser WebAuthn & Android BiometricPrompt activate properly
@@ -517,7 +525,7 @@ export function AuthModal({
         if (res.success && res.user) {
           setScannerStatus('success');
           stopActiveVibrationFeedback();
-          markAuthEntrySilentWindow();
+          markAuthEntrySilentWindow(Date.now(), 5000);
 
           setTimeout(() => {
             setShowBiometricScanner(false);
@@ -527,6 +535,8 @@ export function AuthModal({
             );
 
             setTimeout(() => {
+              stopActiveVibrationFeedback();
+              markAuthEntrySilentWindow(Date.now(), 5000);
               onSuccess(res.user!);
               onClose();
             }, 400);
@@ -605,11 +615,15 @@ export function AuthModal({
           res.success &&
           res.user
         ) {
+          stopActiveVibrationFeedback();
+          markAuthEntrySilentWindow(Date.now(), 5000);
           setSuccessMsg(
             'تم تفعيل اشتراك Orderi بنجاح.'
           );
 
           setTimeout(() => {
+            stopActiveVibrationFeedback();
+            markAuthEntrySilentWindow(Date.now(), 5000);
             onSuccess(res.user!);
             onClose();
           }, 1000);

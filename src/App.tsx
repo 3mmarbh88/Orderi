@@ -431,14 +431,18 @@ function OrderiApp({
   const [webhookOrdersCount, setWebhookOrdersCount] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isRadarRefreshing, setIsRadarRefreshing] = useState(false);
+  const isRadarRefreshingRef = useRef(false);
 
   // Pull-to-refresh: re-read pending native WhatsApp events and refresh the
   // locally stored radar feed without creating duplicates.
   const refreshRadar = async (isInitialLoad: unknown = false) => {
     const silentInitialBatch = isInitialLoad === true;
-    if (!isActivatedRef.current || isRadarRefreshing) return;
+    if (!isActivatedRef.current || isRadarRefreshingRef.current) return;
+    isRadarRefreshingRef.current = true;
     setIsRadarRefreshing(true);
-    showToast('🔄 جاري تحديث وجلب أحدث طلبات الواتساب...');
+    if (!silentInitialBatch) {
+      showToast('🔄 جاري تحديث وجلب أحدث طلبات الواتساب...');
+    }
     try {
       // 1. First hydrate from local cache if orders is currently empty
       try {
@@ -630,12 +634,19 @@ function OrderiApp({
         } catch {}
       }
 
-      showToast('✅ تم تحديث الرادار وجلب أحدث الطلبات');
+      if (!silentInitialBatch) {
+        showToast('✅ تم تحديث الرادار وجلب أحدث الطلبات');
+      }
     } catch (e) {
       console.warn('[Orderi] Radar refresh recovered gracefully:', e);
-      showToast('✅ تم تنشيط وتحديث رادار الطلبات');
+      if (!silentInitialBatch) {
+        showToast('✅ تم تنشيط وتحديث رادار الطلبات');
+      }
     } finally {
-      setTimeout(() => setIsRadarRefreshing(false), 450);
+      setTimeout(() => {
+        isRadarRefreshingRef.current = false;
+        setIsRadarRefreshing(false);
+      }, 450);
     }
   };
 
@@ -711,6 +722,7 @@ function OrderiApp({
   const handleAuthSuccess = (user: CaptainUser) => {
     stopActiveVibrationFeedback();
     markAuthEntrySilentWindow();
+    markAuthEntrySilentWindow(Date.now(), 5000);
     markAuthenticatedSession();
     setCurrentUser(user);
     setStoredCurrentUser(user);
@@ -958,7 +970,9 @@ function OrderiApp({
 
   // Initial mount: load recent WhatsApp orders immediately into radar without triggering entry alerts/vibration
   useEffect(() => {
+    stopActiveVibrationFeedback();
     markAuthEntrySilentWindow();
+    markAuthEntrySilentWindow(Date.now(), 5000);
     void refreshRadar(true);
   }, []);
 
@@ -2804,7 +2818,7 @@ function OrderiApp({
     const tone = filter.alertTone || 'whatsapp';
     const vol = filter.soundVolume ?? 85;
     playAlertTone(tone, vol, filter.customSoundDataUrl);
-    triggerCustomVibration(filter.vibrationPattern || 'standard', filter.vibrationIntensity ?? 2, true);
+    triggerCustomVibration(filter.vibrationPattern || 'standard', filter.vibrationIntensity ?? 2, true, { bypassAuthSilentWindow: true });
     showToast(`🔊 تم تشغيل نغمة (${tone}) بنجاح! الصوت يعمل بوضوح`);
   };
 
@@ -3757,8 +3771,8 @@ function OrderiApp({
             <span className="font-bold text-rose-400">متوقف ومغلق ⏸️</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-slate-400">قناة سحب طلبات الواتساب:</span>
-            <span className="font-bold text-rose-400">مفصولة ومحمية 🔒</span>
+            <span className="text-slate-400">قناة WhatsApp Bridge:</span>
+            <span className="font-bold text-emerald-400">متصلة بالخلفية ما لم تُفصل بالبصمة 🔒</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-400">سجل الطلبات والبيانات:</span>
@@ -4708,6 +4722,7 @@ export default function App() {
   const handleAuthSuccess = (user: CaptainUser) => {
     stopActiveVibrationFeedback();
     markAuthEntrySilentWindow();
+    markAuthEntrySilentWindow(Date.now(), 5000);
     markAuthenticatedSession();
     setStoredCurrentUser(user);
     setCurrentUser(user);

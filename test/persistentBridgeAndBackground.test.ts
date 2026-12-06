@@ -206,4 +206,34 @@ test('Regression: App.tsx never auto-disconnects Bridge in lifecycle effect and 
     autoSyncModalSource.includes('requestBiometricConfirmationForBridgeDisconnect'),
     'WhatsAppAutoSyncModal must require fingerprint verification before disconnecting Bridge'
   );
+  assert.ok(
+    autoSyncModalSource.includes('modal-bridge-disconnect-biometric-error'),
+    'WhatsAppAutoSyncModal must show inline biometric feedback if fingerprint check fails or cancels'
+  );
 });
+
+test('Header quick-actions bar is hidden by default and toggles via top app icon with all three actions', () => {
+  const headerSource = fs.readFileSync(path.resolve('src/components/Header.tsx'), 'utf8');
+
+  assert.ok(
+    /useState\(false\)/.test(headerSource) &&
+      headerSource.includes('const [isQuickActionBarOpen, setIsQuickActionBarOpen] = useState(false);'),
+    'Header quick-actions bar must start hidden (false) by default'
+  );
+  assert.ok(
+    headerSource.includes('data-testid="header-app-logo-toggle"'),
+    'Header top app icon button must expose toggle testid'
+  );
+  assert.ok(
+    headerSource.includes('setIsQuickActionBarOpen((prev) => !prev)'),
+    'Header top app icon must toggle quick-actions bar open and closed'
+  );
+  assert.ok(
+    headerSource.includes('id="header-quick-actions-bar"') &&
+      headerSource.includes('data-testid="quick-action-gps"') &&
+      headerSource.includes('data-testid="quick-action-whatsapp"') &&
+      headerSource.includes('data-testid="quick-action-mark-all-read"'),
+    'Header quick-actions bar must contain GPS location, WhatsApp link/notifications, and mark-all-read controls'
+  );
+});
+

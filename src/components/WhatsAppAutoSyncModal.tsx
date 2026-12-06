@@ -120,6 +120,7 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   );
   const effectiveBridgeStatus = propBridgeStatus || localBridgeStatus;
   const [bridgeSubmitting, setBridgeSubmitting] = useState(false);
+  const [bridgeDisconnectError, setBridgeDisconnectError] = useState<string | null>(null);
   const [copiedBridgeCode, setCopiedBridgeCode] = useState(false);
   const [session, setSession] = useState<WhatsAppSessionData | null>(null);
   const [savedConnection, setSavedConnection] = useState(() => getWhatsAppConnection());
@@ -601,14 +602,16 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   };
 
   const handleBridgeDisconnect = async () => {
+    setBridgeDisconnectError(null);
     setBridgeSubmitting(true);
     try {
       const verification = await requestBiometricConfirmationForBridgeDisconnect();
       if (!verification.allowed) {
-        onShowToast(
+        const msg =
           verification.error ||
-            'يلزم التحقق ببصمة الإصبع لفصل حساب WhatsApp Bridge.'
-        );
+          'يلزم التحقق ببصمة الإصبع لفصل حساب WhatsApp Bridge.';
+        setBridgeDisconnectError(msg);
+        onShowToast(msg);
         return;
       }
 
@@ -617,9 +620,12 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
       } else {
         await orderiBridgeClient.disconnect(true);
       }
+      setBridgeDisconnectError(null);
       onShowToast('تم فصل جلسة WhatsApp Messenger بأمان بعد التحقق بالبصمة');
     } catch (err: any) {
-      onShowToast(err?.message || 'تعذر فصل الجلسة');
+      const msg = err?.message || 'تعذر فصل الجلسة';
+      setBridgeDisconnectError(msg);
+      onShowToast(msg);
     } finally {
       setBridgeSubmitting(false);
     }
@@ -897,6 +903,17 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
                         </strong>
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {bridgeDisconnectError && (
+                  <div
+                    role="alert"
+                    data-testid="modal-bridge-disconnect-biometric-error"
+                    className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2"
+                  >
+                    <Fingerprint className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{bridgeDisconnectError}</span>
                   </div>
                 )}
 

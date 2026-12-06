@@ -144,7 +144,7 @@ export function FilterSettings({
       vibrationTimeoutRef.current = null;
     }
     setVibratingPatternId(patternId ? patternId : 'current');
-    const durMs = triggerCustomVibration(targetPattern, targetIntensity);
+    const durMs = triggerCustomVibration(targetPattern, targetIntensity, false, { bypassAuthSilentWindow: true });
     vibrationTimeoutRef.current = setTimeout(() => {
       setVibratingPatternId(null);
       vibrationTimeoutRef.current = null;
@@ -1587,7 +1587,7 @@ export function FilterSettings({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => triggerCustomVibration(localFilter.vibrationPattern || 'standard', localFilter.vibrationIntensity ?? 2)}
+                onClick={() => triggerCustomVibration(localFilter.vibrationPattern || 'standard', localFilter.vibrationIntensity ?? 2, false, { bypassAuthSilentWindow: true })}
                 className="text-[11px] text-indigo-700 hover:underline font-bold px-2 py-1 bg-indigo-50 rounded-lg"
               >
                 تجربة الهزاز

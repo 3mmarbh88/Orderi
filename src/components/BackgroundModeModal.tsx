@@ -303,7 +303,7 @@ export const BackgroundModeModal: React.FC<BackgroundModeModalProps> = ({
                 data-testid="modal-run-in-background-btn"
                 onClick={async () => {
                   await onRunInBackground();
-                  onShowToast('تم تشغيل Orderi بالكامل في الخلفية دون إغلاق أو إعادة تسجيل دخول ✅');
+                  onClose();
                 }}
                 className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all cursor-pointer"
               >

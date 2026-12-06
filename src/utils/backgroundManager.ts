@@ -1,5 +1,6 @@
 import { ParsedOrder, OrderFilter } from '../types';
 import { OrderiNotificationListener, isNativeAndroid } from '../native/orderiNotificationListener';
+import { isAuthEntryVibrationSuppressed } from './authEntryVibrationGuard';
 
 let wakeLockSentinel: any = null;
 let isWakeLockRequested = false;
@@ -200,6 +201,7 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
       ? `📍 ${routeText}\n${shortPreview}`
       : `📍 ${routeText}`;
 
+    const suppressVibration = isAuthEntryVibrationSuppressed();
     const options: any = {
       body,
       icon: '/whatsapp-icon.png',
@@ -207,11 +209,11 @@ export function sendBackgroundOrderNotification(order: ParsedOrder, filter?: Ord
       tag: `orderi-order-${order.id}`,
       renotify: true,
       requireInteraction: true,
-      silent: false,
+      silent: suppressVibration,
       dir: 'rtl',
       lang: 'ar',
       timestamp: Date.now(),
-      vibrate: [180, 90, 180],
+      ...(suppressVibration ? {} : { vibrate: [180, 90, 180] }),
       actions: isPassenger
         ? [
             {

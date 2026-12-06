@@ -79,3 +79,26 @@ test('App gates order-entry vibration with authEntryVibrationGuard and loads ini
   assert.equal(source.includes('void refreshRadar(true);'), true);
   assert.equal(source.includes('markAuthEntrySilentWindow()'), true);
 });
+
+test('triggerCustomVibration obeys authEntryVibrationGuard unless explicitly bypassed by settings test', async () => {
+  const { triggerCustomVibration } = await import('../src/utils/sound');
+  resetAuthEntrySilentWindow();
+  markAuthEntrySilentWindow(Date.now(), 5000);
+
+  const blockedDuration = triggerCustomVibration('urgent', 3, true);
+  assert.equal(blockedDuration, 0, 'Vibration must return 0 ms while auth entry silent window is active');
+
+  const manualTestDuration = triggerCustomVibration('standard', 2, false, { bypassAuthSilentWindow: true });
+  assert.ok(manualTestDuration > 0, 'Manual settings vibration preview should still work when explicitly bypassed');
+
+  resetAuthEntrySilentWindow();
+});
+
+test('backgroundManager and OrderCard suppress vibration while auth entry silent window is active', () => {
+  const bgSource = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/backgroundManager.ts'), 'utf8');
+  assert.equal(bgSource.includes('isAuthEntryVibrationSuppressed'), true);
+
+  const cardSource = fs.readFileSync(path.resolve(process.cwd(), 'src/components/OrderCard.tsx'), 'utf8');
+  assert.equal(cardSource.includes('isAuthEntryVibrationSuppressed'), true);
+});
+

@@ -95,14 +95,16 @@ export function FaceBiometricModal({
 
     try {
       stopActiveVibrationFeedback();
-      markAuthEntrySilentWindow();
+      markAuthEntrySilentWindow(Date.now(), 5000);
       playAlertTone('cash_register', 80);
     } catch {}
 
     const user = getOrCreateCaptainUser();
 
-    // Auto complete after short celebration
+    // Auto complete after short celebration (strictly without vibration)
     setTimeout(() => {
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow(Date.now(), 5000);
       stopCameraStream();
       onSuccess(user);
     }, 900);
@@ -324,6 +326,8 @@ export function FaceBiometricModal({
 
   // Start real camera
   const startCamera = useCallback(async (mode: 'user' | 'environment' = 'user') => {
+    stopActiveVibrationFeedback();
+    markAuthEntrySilentWindow(Date.now(), 5000);
     stopCameraStream();
     setCameraError(null);
     setScanStage('initializing');
@@ -371,19 +375,23 @@ export function FaceBiometricModal({
   // Instant fallback biometric confirmation if camera is unavailable (strictly without vibration)
   const handleDeviceBiometricFallback = () => {
     stopActiveVibrationFeedback();
-    markAuthEntrySilentWindow();
+    markAuthEntrySilentWindow(Date.now(), 5000);
     setCameraError(null);
     setScanStage('analyzing');
     setStatusText('جاري التحقق عبر مفتاح الأمان البيومتري للهاتف...');
     setMatchScore(75);
 
     setTimeout(() => {
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow(Date.now(), 5000);
       finalizeSuccessfulFaceMatch();
     }, 600);
   };
 
   useEffect(() => {
     if (isOpen) {
+      stopActiveVibrationFeedback();
+      markAuthEntrySilentWindow(Date.now(), 5000);
       startCamera(facingMode);
     } else {
       stopCameraStream();

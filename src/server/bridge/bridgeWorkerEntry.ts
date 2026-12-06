@@ -10,7 +10,6 @@ import makeWASocket, {
   proto,
 } from '@whiskeysockets/baileys';
 import { useEncryptedAuthState } from './encryptedAuthState';
-import { SerialTaskQueue } from './serialTaskQueue';
 import {
   BridgeMessageDeduper,
   extractPhoneFromJid,
@@ -20,10 +19,10 @@ import {
 } from './baileysMessageMapper';
 import { sanitizeForLog } from './whatsappBridgeCrypto';
 import type {
+  BridgeMarkGroupsReadResult,
+  BridgeReadGroupTarget,
   BridgeSendPrivateRequest,
   BridgeSendPrivateResult,
-  BridgeReadGroupTarget,
-  BridgeMarkGroupsReadResult,
   SupervisorToWorkerMessage,
   WhatsAppBridgeConnectionState,
   WorkerToSupervisorMessage,
@@ -57,13 +56,8 @@ let currentState: WhatsAppBridgeConnectionState = 'Disconnected';
 let activeSocket: ReturnType<typeof makeWASocket> | null = null;
 let authController: Awaited<ReturnType<typeof useEncryptedAuthState>> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let socketWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectAttempts = 0;
-let connectionReplacedAttempts = 0;
 let socketGeneration = 0;
-let lastSocketActivityAt = 0;
-let lastDisconnectDiagnostic: { errorCode: string; errorMessage: string } | null = null;
-let socketStartInFlight = false;
 
 const groupNameCache = new Map<string, string>();
 const messageDeduper = new BridgeMessageDeduper(2500);
@@ -110,102 +104,9 @@ function clearReconnectTimer(): void {
   }
 }
 
-function clearSocketWatchdog(): void {
-  if (socketWatchdogTimer) {
-    clearInterval(socketWatchdogTimer);
-    socketWatchdogTimer = null;
-  }
-}
-
-function scheduleSilentReconnect(
-  reasonCode: string,
-  reasonMessage: string,
-  minDelayMs = 2000
-): void {
-  if (manualDisconnectRequested) return;
-  reconnectAttempts += 1;
-  const exponentialDelay = Math.min(30_000, minDelayMs * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
-  const jitterMs = Math.floor(Math.random() * 1200);
-  const delayMs = Math.min(35_000, exponentialDelay + jitterMs);
-
-  lastDisconnectDiagnostic = {
-    errorCode: reasonCode,
-    errorMessage: reasonMessage,
-  };
-  emitState('Reconnecting', {
-    reconnectAttempts,
-    ...lastDisconnectDiagnostic,
-  });
-
-  clearReconnectTimer();
-  reconnectTimer = setTimeout(() => {
-    if (!manualDisconnectRequested) {
-      void startSocketConnection();
-    }
-  }, delayMs);
-}
-
-function startSocketWatchdog(sock: ReturnType<typeof makeWASocket>, generation: number): void {
-  clearSocketWatchdog();
-  lastSocketActivityAt = Date.now();
-
-  try {
-    const rawWs = (sock as any)?.ws;
-    rawWs?.on?.('pong', () => {
-      if (generation === socketGeneration) lastSocketActivityAt = Date.now();
-    });
-    rawWs?.on?.('message', () => {
-      if (generation === socketGeneration) lastSocketActivityAt = Date.now();
-    });
-  } catch {
-    // Optional raw WS hooks may differ across Baileys builds
-  }
-
-  socketWatchdogTimer = setInterval(() => {
-    if (generation !== socketGeneration || activeSocket !== sock || manualDisconnectRequested) {
-      clearSocketWatchdog();
-      return;
-    }
-    if (currentState !== 'Connected') return;
-
-    const rawWs = (sock as any)?.ws;
-    const readyState = typeof rawWs?.readyState === 'number' ? rawWs.readyState : 1;
-    const idleMs = Date.now() - lastSocketActivityAt;
-
-    // readyState 2 = CLOSING, 3 = CLOSED: socket died silently without emitting connection.update close
-    if (readyState === 2 || readyState === 3) {
-      console.warn('[Orderi Bridge] Watchdog detected closed Baileys socket without close event; reconnecting silently.');
-      clearSocketWatchdog();
-      scheduleSilentReconnect('SOCKET_ZOMBIE_CLOSED', 'جاري استعادة اتصال واتساب بصمت...');
-      return;
-    }
-
-    if (idleMs > 75_000) {
-      try {
-        if (typeof rawWs?.ping === 'function') {
-          rawWs.ping();
-        }
-      } catch {
-        console.warn('[Orderi Bridge] Watchdog WS ping failed; triggering silent reconnect.');
-        clearSocketWatchdog();
-        scheduleSilentReconnect('SOCKET_PING_FAILED', 'جاري استعادة اتصال واتساب بصمت...');
-        return;
-      }
-    }
-
-    if (idleMs > 135_000) {
-      console.warn(`[Orderi Bridge] Watchdog detected unresponsive Baileys socket (${Math.round(idleMs / 1000)}s idle); forcing silent reconnect.`);
-      clearSocketWatchdog();
-      scheduleSilentReconnect('SOCKET_STALE_TIMEOUT', 'جاري تجديد اتصال واتساب بصمت...');
-    }
-  }, 30_000);
-  (socketWatchdogTimer as any).unref?.();
-}
-
 async function teardownSocket(): Promise<void> {
   socketGeneration++;
   clearReconnectTimer();
-  clearSocketWatchdog();
   const sock = activeSocket;
   activeSocket = null;
   if (sock) {
@@ -267,50 +168,14 @@ async function requestPairingCodeSafely(
   } catch (err: any) {
     if (generation !== socketGeneration) return;
     pairingCodeRequestedForSocket = false;
-    const rawMsg = String(err?.message || '');
-    const statusCode = (err as Boom)?.output?.statusCode;
-    let friendlyError = `تعذر استخراج رمز الربط من واتساب: ${sanitizeForLog(rawMsg || 'خطأ غير متوقع')}`;
-    let errorCode = 'PAIRING_CODE_FAILED';
-
-    if (statusCode === 429 || /rate[-_\s]?overlimit|too many/i.test(rawMsg)) {
-      errorCode = 'PAIRING_RATE_LIMITED';
-      friendlyError =
-        'تم إرسال عدة طلبات ربط متتالية؛ يرجى الانتظار دقيقتين ثم إعادة المحاولة برمز ربط جديد.';
-    } else if (/not[-_\s]?authorized|401|403/i.test(rawMsg)) {
-      errorCode = 'PAIRING_REJECTED';
-      friendlyError =
-        'رفض خادم واتساب إنشاء رمز الربط للرقم المدخل — تأكد من إدخال الرقم الصحيح بالرمز الدولي (مثال: 97339123456).';
-    } else if (/timed?\s*out|etimedout/i.test(rawMsg)) {
-      errorCode = 'PAIRING_TIMEOUT';
-      friendlyError =
-        'انتهت مهلة الاتصال بخادم واتساب أثناء طلب رمز الربط — تحقق من الإنترنت وأعد المحاولة.';
-    }
-
     emitState('Error', {
-      errorCode,
-      errorMessage: friendlyError,
+      errorCode: 'PAIRING_CODE_FAILED',
+      errorMessage: `تعذر استخراج رمز الربط من واتساب: ${sanitizeForLog(err?.message || 'خطأ غير متوقع')}`,
     });
   }
 }
 
 async function startSocketConnection(): Promise<void> {
-  // Serialize socket creation: overlapping INIT/RECONNECT commands must never
-  // create competing Baileys sockets against the same encrypted auth state.
-  if (socketStartInFlight) {
-    console.warn('[Orderi Bridge] Socket start skipped; another initialization is already in progress.');
-    return;
-  }
-
-  socketStartInFlight = true;
-  try {
-    await startSocketConnectionInternal();
-  } finally {
-    socketStartInFlight = false;
-  }
-}
-
-async function startSocketConnectionInternal(): Promise<void> {
-  console.info('[Orderi Bridge] Worker starting WhatsApp socket initialization.');
   await teardownSocket();
   const generation = ++socketGeneration;
   manualDisconnectRequested = false;
@@ -318,7 +183,8 @@ async function startSocketConnectionInternal(): Promise<void> {
 
   emitState(reconnectAttempts > 0 ? 'Reconnecting' : 'Connecting', {
     reconnectAttempts,
-    ...(lastDisconnectDiagnostic || { errorCode: null, errorMessage: null }),
+    errorCode: null,
+    errorMessage: null,
   });
 
   try {
@@ -329,7 +195,6 @@ async function startSocketConnectionInternal(): Promise<void> {
         fromAppStateSyncKeyObject: (val) => proto.Message.AppStateSyncKeyData.fromObject(val),
       });
     }
-    console.info('[Orderi Bridge] Encrypted WhatsApp auth state initialized.');
 
     let version: [number, number, number] | undefined;
     try {
@@ -351,7 +216,7 @@ async function startSocketConnectionInternal(): Promise<void> {
       },
       logger: silentLogger,
       printQRInTerminal: false,
-      browser: Browsers.macOS('Chrome'),
+      browser: Browsers.ubuntu('Orderi'),
       syncFullHistory: false,
       markOnlineOnConnect: false,
       generateHighQualityLinkPreview: false,
@@ -361,19 +226,14 @@ async function startSocketConnectionInternal(): Promise<void> {
     });
 
     activeSocket = sock;
-    console.info('[Orderi Bridge] Baileys socket created; waiting for WhatsApp connection events.');
 
     sock.ev.on('creds.update', async () => {
-      if (generation !== socketGeneration || activeSocket !== sock) return;
-      lastSocketActivityAt = Date.now();
       if (authController) {
         await authController.saveCreds().catch(() => {});
       }
     });
 
     sock.ev.on('groups.update', (updates) => {
-      if (generation !== socketGeneration || activeSocket !== sock) return;
-      lastSocketActivityAt = Date.now();
       for (const update of updates) {
         if (update?.id && update?.subject) {
           groupNameCache.set(update.id, update.subject.trim());
@@ -384,9 +244,6 @@ async function startSocketConnectionInternal(): Promise<void> {
     sock.ev.on('connection.update', async (update) => {
       if (generation !== socketGeneration) return;
       const { connection, lastDisconnect, qr } = update;
-      if (connection || qr) {
-        console.info(`[Orderi Bridge] WhatsApp connection event: ${connection || 'qr'}.`);
-      }
 
       if (qr && wantsPairingCode && !sock.authState.creds.registered && !pairingCodeRequestedForSocket) {
         await requestPairingCodeSafely(sock, generation);
@@ -394,10 +251,7 @@ async function startSocketConnectionInternal(): Promise<void> {
 
       if (connection === 'connecting') {
         if (currentState !== 'Waiting for Pairing') {
-          emitState(reconnectAttempts > 0 ? 'Reconnecting' : 'Connecting', {
-            reconnectAttempts,
-            ...(lastDisconnectDiagnostic || { errorCode: null, errorMessage: null }),
-          });
+          emitState(reconnectAttempts > 0 ? 'Reconnecting' : 'Connecting', { reconnectAttempts });
         }
         if (wantsPairingCode && !sock.authState.creds.registered && !pairingCodeRequestedForSocket) {
           setTimeout(() => {
@@ -410,12 +264,9 @@ async function startSocketConnectionInternal(): Promise<void> {
 
       if (connection === 'open') {
         reconnectAttempts = 0;
-        connectionReplacedAttempts = 0;
-        lastDisconnectDiagnostic = null;
         wantsPairingCode = false;
         pairingCodeRequestedForSocket = false;
         const connectedJid = normalizePrivateUserJid(sock.user?.id || '');
-        startSocketWatchdog(sock, generation);
         emitState('Connected', {
           pairingCode: null,
           pairingCodeExpiresAt: null,
@@ -424,20 +275,6 @@ async function startSocketConnectionInternal(): Promise<void> {
           errorCode: null,
           errorMessage: null,
         });
-
-        // Pre-warm group subject cache silently so the very first captured message displays the real Arabic group name
-        void sock
-          .groupFetchAllParticipating()
-          .then((groups) => {
-            if (!groups || typeof groups !== 'object') return;
-            for (const [jid, meta] of Object.entries(groups)) {
-              const subject = String((meta as any)?.subject || '').trim();
-              if (jid && subject) {
-                groupNameCache.set(jid, subject);
-              }
-            }
-          })
-          .catch(() => {});
       }
 
       if (connection === 'close') {
@@ -458,19 +295,9 @@ async function startSocketConnectionInternal(): Promise<void> {
           statusCode === 401 ||
           statusCode === DisconnectReason.badSession;
         const isReplaced = statusCode === DisconnectReason.connectionReplaced || statusCode === 440;
-        const disconnectReason = sanitizeForLog(err?.message || err?.name || 'Unknown disconnect');
-        console.warn(
-          `[Orderi Bridge] WhatsApp socket closed; statusCode=${statusCode ?? 'none'}; reason=${disconnectReason}; generation=${generation}; reconnectAttempts=${reconnectAttempts}.`
-        );
 
-        clearSocketWatchdog();
         if (isLoggedOut) {
           wantsPairingCode = false;
-          connectionReplacedAttempts = 0;
-          lastDisconnectDiagnostic = {
-            errorCode: 'SESSION_EXPIRED',
-            errorMessage: 'انتهت صلاحية جلسة واتساب؛ يلزم إعادة الربط بعد التأكد من حالة الحساب.',
-          };
           if (authController) {
             await authController.clearAll().catch(() => {});
             authController = null;
@@ -490,21 +317,6 @@ async function startSocketConnectionInternal(): Promise<void> {
         }
 
         if (isReplaced) {
-          connectionReplacedAttempts += 1;
-          // Rolling Cloud Run deployments can briefly overlap two containers for a few seconds.
-          // Retry up to 3 times with longer jittered backoff before treating as external conflict.
-          if (connectionReplacedAttempts <= 3) {
-            scheduleSilentReconnect(
-              'CONNECTION_REPLACED_RETRY',
-              'جاري تثبيت الجلسة بعد إعادة تشغيل الخادم...',
-              6000
-            );
-            return;
-          }
-          lastDisconnectDiagnostic = {
-            errorCode: 'CONNECTION_REPLACED',
-            errorMessage: 'تم استبدال اتصال الجسر بجلسة أخرى لنفس الحساب؛ تحقق من الأجهزة المرتبطة.',
-          };
           emitState('Error', {
             errorCode: 'CONNECTION_REPLACED',
             errorMessage: 'تم استبدال اتصال الجسر بجلسة أخرى لنفس الحساب؛ أعد الاتصال عند الحاجة.',
@@ -512,16 +324,25 @@ async function startSocketConnectionInternal(): Promise<void> {
           return;
         }
 
-        scheduleSilentReconnect(
-          statusCode ? `WA_${statusCode}` : 'NETWORK_RECONNECTING',
-          `انقطع اتصال واتساب${statusCode ? ` (HTTP ${statusCode})` : ''}: ${disconnectReason}. ستتم إعادة المحاولة تلقائياً.`
-        );
+        reconnectAttempts += 1;
+        const delayMs = Math.min(30_000, 2000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
+        emitState('Reconnecting', {
+          reconnectAttempts,
+          errorCode: statusCode ? `WA_${statusCode}` : 'NETWORK_RECONNECTING',
+          errorMessage: `انقطع الاتصال مؤقتاً — جاري إعادة المحاولة تلقائياً (${reconnectAttempts})...`,
+        });
+
+        clearReconnectTimer();
+        reconnectTimer = setTimeout(() => {
+          if (!manualDisconnectRequested) {
+            void startSocketConnection();
+          }
+        }, delayMs);
       }
     });
 
     sock.ev.on('messages.upsert', async (upsert) => {
       if (generation !== socketGeneration) return;
-      lastSocketActivityAt = Date.now();
       if (upsert.type !== 'notify') return;
 
       for (const msg of upsert.messages) {
@@ -587,20 +408,9 @@ async function startSocketConnectionInternal(): Promise<void> {
     });
   } catch (err: any) {
     if (generation !== socketGeneration) return;
-    const sanitizedErr = sanitizeForLog(err?.message || 'Unknown error');
-    console.error(`[Orderi Bridge] Socket initialization failed: ${sanitizedErr}`);
-    // If resuming an existing session (not an interactive first-time pairing), silently retry instead of stalling in Error
-    if (!manualDisconnectRequested && !wantsPairingCode && activeUserId) {
-      scheduleSilentReconnect(
-        'BRIDGE_INIT_RETRY',
-        `تعذر تهيئة اتصال واتساب مؤقتاً (${sanitizedErr})؛ ستتم إعادة المحاولة بصمت.`,
-        3000
-      );
-      return;
-    }
     emitState('Error', {
       errorCode: 'BRIDGE_INIT_FAILED',
-      errorMessage: `تعذر تهيئة WhatsApp Web Bridge: ${sanitizedErr}`,
+      errorMessage: `تعذر تهيئة WhatsApp Web Bridge: ${sanitizeForLog(err?.message || 'خطأ غير متوقع')}`,
     });
   }
 }
@@ -717,60 +527,52 @@ async function handleSendPrivateMessage(
 async function handleMarkGroupsRead(groups: BridgeReadGroupTarget[]): Promise<BridgeMarkGroupsReadResult> {
   const sock = activeSocket;
   if (!sock || currentState !== 'Connected') {
-    return { success: false, markedCount: 0, skippedCount: groups.length, groupsAttempted: groups.length,
-      errorCode: 'BRIDGE_NOT_CONNECTED', errorMessage: 'WhatsApp Bridge غير متصل؛ لم يتم تعليم أي محادثة كمقروءة.' };
+    return {
+      success: false,
+      markedCount: 0,
+      skippedCount: groups.length,
+      groupsAttempted: groups.length,
+      errorCode: 'BRIDGE_NOT_CONNECTED',
+      errorMessage: 'WhatsApp Bridge غير متصل حالياً.',
+    };
   }
+
   let markedCount = 0;
   let skippedCount = 0;
-  for (const group of groups) {
-    const jid = String(group?.groupJid || '').trim();
-    const messageId = String(group?.messageId || '').trim();
-    const timestamp = Number(group?.timestamp || 0);
-    if (!jid.endsWith('@g.us') || !messageId || !Number.isFinite(timestamp) || timestamp <= 0) {
-      skippedCount += 1;
-      continue;
-    }
+  for (const target of groups) {
     try {
-      await sock.chatModify({
-        markRead: true,
-        lastMessages: [{
-          key: { remoteJid: jid, id: messageId, fromMe: Boolean(group.fromMe) },
-          messageTimestamp: Math.floor(timestamp / 1000),
-        }],
-      }, jid);
+      await sock.readMessages([
+        {
+          remoteJid: target.groupJid,
+          id: target.messageId,
+          fromMe: target.fromMe,
+        },
+      ]);
       markedCount += 1;
-    } catch (err: any) {
+    } catch {
       skippedCount += 1;
-      console.warn('[Orderi Bridge] Could not mark group read:', jid, sanitizeForLog(err?.message || 'unknown error'));
     }
   }
+
   return {
-    success: markedCount > 0 && skippedCount === 0,
+    success: markedCount > 0 || groups.length === 0,
     markedCount,
     skippedCount,
     groupsAttempted: groups.length,
-    ...(markedCount === 0 ? { errorCode: 'NO_GROUP_READ_CONFIRMED', errorMessage: 'لم يؤكد واتساب تعليم أي مجموعة كمقروءة عبر Bridge.' } : {}),
   };
 }
 
-const lifecycleCommandQueue = new SerialTaskQueue();
-
-async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void> {
+process.on('message', async (raw: SupervisorToWorkerMessage) => {
   if (!raw || typeof raw !== 'object') return;
+
   switch (raw.type) {
     case 'INIT_AND_START': {
-      if (socketStartInFlight || activeSocket) {
-        console.warn('[Orderi Bridge] Duplicate INIT_AND_START ignored; an existing socket lifecycle is active.');
-        break;
-      }
       activeUserId = raw.userId;
       activeSessionDir = raw.sessionDir;
       activeMasterSecret = raw.masterSecret;
       activePhoneNumber = raw.phoneNumber || '';
       wantsPairingCode = raw.requestPairingCode;
       reconnectAttempts = 0;
-      connectionReplacedAttempts = 0;
-      lastDisconnectDiagnostic = null;
       authController = null;
       emitToSupervisor({ type: 'WORKER_READY', userId: activeUserId });
       await startSocketConnection();
@@ -780,9 +582,7 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
     case 'RECONNECT': {
       if (raw.phoneNumber) activePhoneNumber = raw.phoneNumber;
       wantsPairingCode = false;
-      connectionReplacedAttempts = 0;
-      // Keep the retry counter and last disconnect diagnostic until a real
-      // connection open event confirms recovery.
+      reconnectAttempts = 0;
       await startSocketConnection();
       break;
     }
@@ -790,7 +590,6 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
     case 'DISCONNECT': {
       manualDisconnectRequested = true;
       wantsPairingCode = false;
-      lastDisconnectDiagnostic = null;
       clearReconnectTimer();
       const sock = activeSocket;
       if (raw.logout && sock) {
@@ -823,8 +622,13 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
     }
 
     case 'MARK_GROUPS_READ': {
-      const result = await handleMarkGroupsRead(raw.groups || []);
-      emitToSupervisor({ type: 'MARK_GROUPS_READ_RESULT', userId: activeUserId, requestId: raw.requestId, result });
+      const result = await handleMarkGroupsRead(raw.groups);
+      emitToSupervisor({
+        type: 'MARK_GROUPS_READ_RESULT',
+        userId: activeUserId,
+        requestId: raw.requestId,
+        result,
+      });
       break;
     }
 
@@ -833,32 +637,7 @@ async function handleWorkerCommand(raw: SupervisorToWorkerMessage): Promise<void
       break;
     }
   }
-}
-
-function dispatchWorkerCommand(raw: SupervisorToWorkerMessage): void {
-  const isLifecycleCommand =
-    raw?.type === 'INIT_AND_START' ||
-    raw?.type === 'RECONNECT' ||
-    raw?.type === 'DISCONNECT';
-
-  const operation = () => handleWorkerCommand(raw);
-  const pending = isLifecycleCommand
-    ? lifecycleCommandQueue.run(operation)
-    : operation();
-
-  void pending.catch((err: any) => {
-    const message = sanitizeForLog(err?.message || 'Worker command failed');
-    console.error('[Orderi Bridge] Worker command failed:', message);
-    if (activeUserId) {
-      emitState('Error', {
-        errorCode: 'WORKER_COMMAND_FAILED',
-        errorMessage: message,
-      });
-    }
-  });
-}
-
-process.on('message', dispatchWorkerCommand);
+});
 
 process.on('uncaughtException', (err) => {
   if (activeUserId) {
