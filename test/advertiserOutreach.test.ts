@@ -172,7 +172,21 @@ const adMixedOrder: ParsedOrder = {
   rawText: adMixedPhones,
 };
 assert.equal(getAdvertiserTargetPhone(adMixedOrder), '97333112233');
+
+const unlabelledSinglePhoneOrder: ParsedOrder = {
+  ...baseOrder,
+  id: 'order-unlabelled-single-phone',
+  senderPhone: '',
+  senderPhoneSource: 'none',
+  rawText: 'طلب توصيل من المنامة إلى الرفاع 2 دينار 39112233',
+};
+const unlabelledSinglePhone = resolveAdvertiserContact(unlabelledSinglePhoneOrder);
+assert.equal(unlabelledSinglePhone.phone, null);
+assert.equal(unlabelledSinglePhone.advertiserVerified, true);
+assert.equal(unlabelledSinglePhone.confidence, 'name_only_verified');
+assert.equal(getAdvertiserTargetPhone(unlabelledSinglePhoneOrder), null);
 console.log('✅ PASS: Rejects customer_recipient phone and isolates explicit advertiser phone');
+console.log('✅ PASS: A single unlabelled phone in ad text is never auto-selected as advertiser');
 
 // Test 6: Ambiguous multiple unclassified numbers & placeholder sender => IDENTITY_NOT_VERIFIED
 const ambiguousOrder: ParsedOrder = {
