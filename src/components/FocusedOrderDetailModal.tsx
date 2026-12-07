@@ -257,9 +257,15 @@ export const FocusedOrderDetailModal: React.FC<FocusedOrderDetailModalProps> = (
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border-2 border-slate-200 text-xs sm:text-sm text-slate-800 leading-relaxed font-mono whitespace-pre-wrap max-h-48 overflow-y-auto shadow-inner">
+            <button
+              type="button"
+              onClick={handleOpenAdvertiserPrivateChat}
+              disabled={isAutoReplying}
+              title="انقر على نص الإعلان الأصلي للتواصل الخاص مع المعلن وإرسال رد الفلتر"
+              className="w-full text-right p-3.5 rounded-2xl bg-white hover:bg-emerald-50/40 border-2 border-slate-200 hover:border-emerald-300 text-xs sm:text-sm text-slate-800 leading-relaxed font-mono whitespace-pre-wrap max-h-48 overflow-y-auto shadow-inner transition-colors cursor-pointer"
+            >
               {order.rawText}
-            </div>
+            </button>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1">
               <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-emerald-50/90 border border-emerald-300 text-emerald-950 font-bold shadow-xs">

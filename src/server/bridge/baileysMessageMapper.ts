@@ -208,9 +208,11 @@ export function mapBaileysMessage(params: {
   // Strict 1-on-1 Private Chat Isolation:
   // Never emit group orders from private 1-on-1 messages!
   if (!isGroupJid(remoteJid)) {
+    const senderPn = msg.key.senderPn ? normalizePrivateUserJid(String(msg.key.senderPn)) : '';
     const altJid = msg.key.remoteJidAlt ? normalizePrivateUserJid(String(msg.key.remoteJidAlt)) : '';
     const pnCandidate =
       (resolvedPnJid && resolvedPnJid.endsWith('@s.whatsapp.net') ? normalizePrivateUserJid(resolvedPnJid) : '') ||
+      (senderPn.endsWith('@s.whatsapp.net') ? senderPn : '') ||
       (altJid.endsWith('@s.whatsapp.net') ? altJid : '') ||
       normalizePrivateUserJid(remoteJid);
     const senderPhone = extractPhoneFromJid(pnCandidate);
@@ -240,10 +242,12 @@ export function mapBaileysMessage(params: {
 
   // Group Message (@g.us)
   const rawParticipant = String(msg.key.participant || msg.participant || '').trim();
+  const participantPn = msg.key.participantPn ? String(msg.key.participantPn).trim() : '';
   const altParticipant = msg.key.participantAlt ? String(msg.key.participantAlt).trim() : '';
 
   const candidatePn =
     (resolvedPnJid && resolvedPnJid.endsWith('@s.whatsapp.net') ? normalizePrivateUserJid(resolvedPnJid) : '') ||
+    (participantPn.endsWith('@s.whatsapp.net') ? normalizePrivateUserJid(participantPn) : '') ||
     (altParticipant.endsWith('@s.whatsapp.net') ? normalizePrivateUserJid(altParticipant) : '') ||
     (rawParticipant.endsWith('@s.whatsapp.net') ? normalizePrivateUserJid(rawParticipant) : '');
 

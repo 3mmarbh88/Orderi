@@ -58,7 +58,8 @@ function fixFileName(name: string): string {
 export async function useEncryptedAuthState(
   sessionDir: string,
   masterSecret: string,
-  adapters: EncryptedAuthAdapters
+  adapters: EncryptedAuthAdapters,
+  options?: { onAuthStateUpdated?: () => void }
 ): Promise<{
   state: {
     creds: any;
@@ -74,57 +75,51 @@ export async function useEncryptedAuthState(
   const authFolder = path.join(sessionDir, 'auth');
   await fs.mkdir(authFolder, { recursive: true, mode: 0o700 });
 
-  const writeEncryptedData = async (data: any, fileKey: string): Promise<void> => {
+  const writeUnlocked = async (data: any, fileKey: string): Promise<void> => {
     const filePath = path.join(authFolder, fixFileName(fileKey));
-    await withEncryptedAuthStateLock(sessionDir, () =>
-      runExclusive(filePath, async () => {
-        const serialized = JSON.stringify(data, adapters.BufferJSON.replacer);
-        const encrypted = encryptBridgePayload(serialized, masterSecret, 'baileys-auth');
-        const tmpPath = `${filePath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-        try {
-          await fs.writeFile(tmpPath, encrypted, { encoding: 'utf8', mode: 0o600 });
-          await fs.rename(tmpPath, filePath);
-        } finally {
-          await fs.unlink(tmpPath).catch(() => {});
-        }
-      })
-    );
+    await runExclusive(filePath, async () => {
+      const serialized = JSON.stringify(data, adapters.BufferJSON.replacer);
+      const encrypted = encryptBridgePayload(serialized, masterSecret, 'baileys-auth');
+      const tmpPath = `${filePath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+      try {
+        await fs.writeFile(tmpPath, encrypted, { encoding: 'utf8', mode: 0o600 });
+        await fs.rename(tmpPath, filePath);
+      } finally {
+        await fs.unlink(tmpPath).catch(() => {});
+      }
+    });
   };
 
-  const readEncryptedData = async (fileKey: string): Promise<any | null> => {
+  const readUnlocked = async (fileKey: string): Promise<any | null> => {
     const filePath = path.join(authFolder, fixFileName(fileKey));
-    return withEncryptedAuthStateLock(sessionDir, () =>
-      runExclusive(filePath, async () => {
-        let envelope: string;
-        try {
-          envelope = await fs.readFile(filePath, { encoding: 'utf8' });
-        } catch (error: any) {
-          if (error?.code === 'ENOENT') return null;
-          throw new Error(`Unable to read encrypted Baileys auth file ${path.basename(filePath)}: ${error?.code || 'READ_ERROR'}`);
-        }
+    return runExclusive(filePath, async () => {
+      let envelope: string;
+      try {
+        envelope = await fs.readFile(filePath, { encoding: 'utf8' });
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') return null;
+        throw new Error(`Unable to read encrypted Baileys auth file ${path.basename(filePath)}: ${error?.code || 'READ_ERROR'}`);
+      }
 
-        try {
-          const json = decryptBridgePayload(envelope, masterSecret, 'baileys-auth');
-          return JSON.parse(json, adapters.BufferJSON.reviver);
-        } catch {
-          // Never silently replace an existing but unreadable credential/key file.
-          throw new Error(`Unable to decrypt or parse encrypted Baileys auth file ${path.basename(filePath)}; preserved the existing session data.`);
-        }
-      })
-    );
+      try {
+        const json = decryptBridgePayload(envelope, masterSecret, 'baileys-auth');
+        return JSON.parse(json, adapters.BufferJSON.reviver);
+      } catch {
+        // Never silently replace an existing but unreadable credential/key file.
+        throw new Error(`Unable to decrypt or parse encrypted Baileys auth file ${path.basename(filePath)}; preserved the existing session data.`);
+      }
+    });
   };
 
-  const removeEncryptedData = async (fileKey: string): Promise<void> => {
+  const removeUnlocked = async (fileKey: string): Promise<void> => {
     const filePath = path.join(authFolder, fixFileName(fileKey));
-    await withEncryptedAuthStateLock(sessionDir, () =>
-      runExclusive(filePath, async () => {
-        try {
-          await fs.unlink(filePath);
-        } catch (error: any) {
-          if (error?.code !== 'ENOENT') throw error;
-        }
-      })
-    );
+    await runExclusive(filePath, async () => {
+      try {
+        await fs.unlink(filePath);
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    });
   };
 
   const clearAll = async (): Promise<void> => {
@@ -132,11 +127,12 @@ export async function useEncryptedAuthState(
       await fs.rm(authFolder, { recursive: true, force: true });
       await fs.mkdir(authFolder, { recursive: true, mode: 0o700 });
     });
+    options?.onAuthStateUpdated?.();
   };
 
   // Missing creds is a first-time session. Existing unreadable creds now fail
   // closed instead of generating a fresh identity over the preserved files.
-  const storedCreds = await readEncryptedData('creds');
+  const storedCreds = await withEncryptedAuthStateLock(sessionDir, () => readUnlocked('creds'));
   const creds = storedCreds ?? adapters.initAuthCreds();
 
   return {
@@ -144,30 +140,39 @@ export async function useEncryptedAuthState(
       creds,
       keys: {
         get: async (type: string, ids: string[]) => {
-          const data: Record<string, any> = {};
-          await Promise.all(
-            ids.map(async (id) => {
-              let value = await readEncryptedData(`${type}-${id}`);
-              if (type === 'app-state-sync-key' && value && adapters.fromAppStateSyncKeyObject) {
-                value = adapters.fromAppStateSyncKeyObject(value);
-              }
-              data[id] = value;
-            })
-          );
-          return data;
+          return withEncryptedAuthStateLock(sessionDir, async () => {
+            const data: Record<string, any> = {};
+            await Promise.all(
+              ids.map(async (id) => {
+                let value = await readUnlocked(`${type}-${id}`);
+                if (type === 'app-state-sync-key' && value && adapters.fromAppStateSyncKeyObject) {
+                  value = adapters.fromAppStateSyncKeyObject(value);
+                }
+                data[id] = value;
+              })
+            );
+            return data;
+          });
         },
         set: async (data: Record<string, Record<string, any>>) => {
-          const tasks: Promise<void>[] = [];
-          for (const category of Object.keys(data)) {
-            const entries = data[category];
-            if (!entries) continue;
-            for (const id of Object.keys(entries)) {
-              const value = entries[id];
-              const fileKey = `${category}-${id}`;
-              tasks.push(value ? writeEncryptedData(value, fileKey) : removeEncryptedData(fileKey));
+          let mutated = false;
+          await withEncryptedAuthStateLock(sessionDir, async () => {
+            const tasks: Promise<void>[] = [];
+            for (const category of Object.keys(data)) {
+              const entries = data[category];
+              if (!entries) continue;
+              for (const id of Object.keys(entries)) {
+                mutated = true;
+                const value = entries[id];
+                const fileKey = `${category}-${id}`;
+                tasks.push(value ? writeUnlocked(value, fileKey) : removeUnlocked(fileKey));
+              }
             }
+            await Promise.all(tasks);
+          });
+          if (mutated) {
+            options?.onAuthStateUpdated?.();
           }
-          await Promise.all(tasks);
         },
         clear: async () => {
           await clearAll();
@@ -175,7 +180,8 @@ export async function useEncryptedAuthState(
       },
     },
     saveCreds: async () => {
-      await writeEncryptedData(creds, 'creds');
+      await withEncryptedAuthStateLock(sessionDir, () => writeUnlocked(creds, 'creds'));
+      options?.onAuthStateUpdated?.();
     },
     clearAll,
   };

@@ -19,6 +19,7 @@ import {
   Clock,
   MessageSquare,
   Fingerprint,
+  QrCode,
   X,
 } from 'lucide-react';
 import {
@@ -37,7 +38,7 @@ interface WhatsAppBridgeViewProps {
   preferBridgeOutreach: boolean;
   onToggleBridgeEnabled: (enabled: boolean) => void;
   onTogglePreferBridgeOutreach: (enabled: boolean) => void;
-  onConnect: (phoneNumber: string) => Promise<void> | void;
+  onConnect: (phoneNumber: string, pairingMethod?: 'pairing_code' | 'qr') => Promise<void> | void;
   onReconnect: () => Promise<void> | void;
   onDisconnect: () => Promise<void> | void;
   onRefreshStatus: () => Promise<void> | void;
@@ -114,6 +115,9 @@ export function WhatsAppBridgeView({
   onToast,
 }: WhatsAppBridgeViewProps) {
   const [phoneInput, setPhoneInput] = useState<string>(status.phoneNumber || defaultPhone || '');
+  const [pairingMethod, setPairingMethod] = useState<'pairing_code' | 'qr'>(
+    status.pairingMethod === 'qr' ? 'qr' : 'pairing_code'
+  );
   const [serverOverrideInput, setServerOverrideInput] = useState<string>(() => getBridgeServerUrlOverride());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pairingRequestPending, setPairingRequestPending] = useState(false);
@@ -168,19 +172,28 @@ export function WhatsAppBridgeView({
     }
   }, [status.state]);
 
+  useEffect(() => {
+    if (status.pairingMethod === 'qr' || status.pairingMethod === 'pairing_code') {
+      setPairingMethod(status.pairingMethod);
+    }
+  }, [status.pairingMethod]);
+
   const currentStyle = STATE_STYLES[status.state] || STATE_STYLES.Disconnected;
 
   const handlePairSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = phoneInput.replace(/[^\d+]/g, '').trim();
-    if (cleaned.replace(/\D/g, '').length < 8) {
-      onToast?.('يرجى إدخال رقم واتساب صحيح بالرمز الدولي (مثال: 97339123456)');
-      return;
+    if (pairingMethod === 'pairing_code') {
+      const normalizedDigits = cleaned.replace(/\D/g, '').replace(/^00+/, '');
+      if (normalizedDigits.length < 8 || normalizedDigits.length > 15) {
+        onToast?.('يرجى إدخال رقم واتساب صحيح بالرمز الدولي (مثال: 97339123456)');
+        return;
+      }
     }
     setIsSubmitting(true);
     setPairingRequestPending(true);
     try {
-      await onConnect(cleaned);
+      await onConnect(cleaned, pairingMethod);
     } finally {
       setIsSubmitting(false);
     }
@@ -303,7 +316,17 @@ export function WhatsAppBridgeView({
             <button
               type="button"
               onClick={() => void handleReconnectClick()}
-              disabled={isSubmitting || status.state === 'Connecting'}
+              disabled={
+                isSubmitting ||
+                status.state === 'Connecting' ||
+                status.state === 'Waiting for Pairing' ||
+                (status.state === 'Disconnected' && !status.connectedJid && !status.phoneNumber)
+              }
+              title={
+                status.state === 'Waiting for Pairing'
+                  ? 'أدخل رمز الربط الظاهر في واتساب أو اضغط إنشاء رمز ربط جديد'
+                  : 'إعادة الاتصال بجلسة WhatsApp Bridge'
+              }
               className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-50 text-slate-800 text-xs font-bold transition-colors cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${isSubmitting || status.state === 'Reconnecting' ? 'animate-spin text-amber-600' : 'text-slate-600'}`} />
@@ -326,7 +349,7 @@ export function WhatsAppBridgeView({
         </div>
 
         {/* Live Telemetry Strip (Tabular Numerals) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4">
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
               <Activity className="w-3.5 h-3.5 text-emerald-600" />
@@ -362,16 +385,6 @@ export function WhatsAppBridgeView({
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
-              <Clock className="w-3.5 h-3.5 text-indigo-600" />
-              <span>آخر وقت اتصال</span>
-            </div>
-            <p className="mt-1.5 text-xs sm:text-sm font-bold text-slate-800 tabular-nums">
-              {formatDateTimeArabic(status.lastConnectedAt)}
-            </p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
               <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
               <span>ردود القبول المرسلة</span>
             </div>
@@ -379,90 +392,206 @@ export function WhatsAppBridgeView({
               {status.sentMessagesCount}
             </p>
           </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+              <Clock className="w-3.5 h-3.5 text-indigo-600" />
+              <span>آخر اتصال ناجح</span>
+            </div>
+            <p
+              data-testid="bridge-last-connected-at"
+              className="mt-1.5 text-xs sm:text-sm font-bold text-slate-800 tabular-nums"
+            >
+              {formatDateTimeArabic(status.lastConnectedAt)}
+            </p>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+              <span>آخر رسالة مستلمة</span>
+            </div>
+            <p
+              data-testid="bridge-last-message-at"
+              className="mt-1.5 text-xs sm:text-sm font-bold text-slate-800 tabular-nums"
+            >
+              {formatDateTimeArabic(status.lastMessageAt)}
+            </p>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+              <WifiOff className="w-3.5 h-3.5 text-rose-500" />
+              <span>آخر انقطاع للاتصال</span>
+            </div>
+            <p
+              data-testid="bridge-last-disconnected-at"
+              className="mt-1.5 text-xs sm:text-sm font-bold text-slate-800 tabular-nums"
+            >
+              {formatDateTimeArabic(status.lastDisconnectedAt)}
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Exclusive Session Expired / Terminal Error Banner (Silent during automatic Reconnecting) */}
-      {(status.state === 'Session Expired' || status.state === 'Error') && (
+      {/* Disconnect Reason / Reconnecting / Session Expired / Error Banner */}
+      {(status.state === 'Session Expired' ||
+        status.state === 'Error' ||
+        Boolean(status.errorMessage)) && (
         <div
           role="alert"
-          data-testid="bridge-error-box"
-          className="bg-rose-50 border border-rose-300 rounded-2xl p-4 flex items-start gap-3 text-rose-900"
+          data-testid={status.state === 'Session Expired' || status.state === 'Error' ? 'bridge-error-box' : 'bridge-disconnect-reason-box'}
+          className={`rounded-2xl p-4 flex items-start gap-3 border ${
+            status.state === 'Session Expired' || status.state === 'Error'
+              ? 'bg-rose-50 border-rose-300 text-rose-900'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
         >
-          <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+          <AlertTriangle
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              status.state === 'Session Expired' || status.state === 'Error'
+                ? 'text-rose-600'
+                : 'text-amber-600'
+            }`}
+          />
           <div className="space-y-1 text-xs sm:text-sm">
             <p className="font-black">
               {status.state === 'Session Expired'
                 ? 'انتهت صلاحية جلسة WhatsApp Bridge — يلزم إعادة الربط'
-                : 'تنبيه خطأ في الربط'}
+                : status.state === 'Error'
+                ? 'تنبيه خطأ في الربط'
+                : status.state === 'Reconnecting'
+                ? 'سبب الانقطاع وجاري استعادة الاتصال'
+                : 'سبب الانقطاع'}
             </p>
             <p className="font-medium leading-relaxed">
               {status.errorMessage || 'تعذر إتمام الاتصال — يرجى مراجعة الرقم والمحاولة مرة أخرى.'}
             </p>
             {status.errorCode && (
-              <p className="text-[11px] font-mono text-rose-700">Code: {status.errorCode}</p>
+              <p className="text-[11px] font-mono opacity-80">Code: {status.errorCode}</p>
             )}
           </div>
         </div>
       )}
 
-      {/* Single-Phone Pairing Code Flow */}
+      {/* Pairing Flow (Pairing Code or QR Code) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <KeyRound className="w-4 h-4" />
+              {pairingMethod === 'qr' ? <QrCode className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
             </div>
             <div>
-              <h2 className="text-base font-black text-slate-900">ربط واتساب العادي برمز Pairing Code</h2>
-              <p className="text-xs text-slate-500">يعمل على نفس هاتف Android دون الحاجة إلى هاتف ثانٍ أو كاميرا QR</p>
+              <h2 className="text-base font-black text-slate-900">
+                {pairingMethod === 'qr' ? 'ربط واتساب العادي بمسح رمز QR' : 'ربط واتساب العادي برمز Pairing Code (نفس الهاتف)'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {pairingMethod === 'qr'
+                  ? 'يتطلب فتح واتساب على هاتف ثانٍ لمسح الرمز — إذا كان الواتساب في نفس الهاتف استخدم Pairing Code'
+                  : 'موصى به لنفس الهاتف: يرتبط كـ «جهاز مرتبط» دون إخراجك من واتساب العادي ودون الحاجة لهاتف ثانٍ'}
+              </p>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 shrink-0" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pairingMethod === 'pairing_code'}
+              data-testid="bridge-mode-pairing-code"
+              onClick={() => setPairingMethod('pairing_code')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                pairingMethod === 'pairing_code'
+                  ? 'bg-white text-emerald-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Pairing Code (نفس الهاتف)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pairingMethod === 'qr'}
+              data-testid="bridge-mode-qr"
+              onClick={() => setPairingMethod('qr')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                pairingMethod === 'qr'
+                  ? 'bg-white text-emerald-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>QR (هاتف ثانٍ)</span>
+            </button>
           </div>
         </div>
 
-        <form onSubmit={handlePairSubmit} className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-          <div className="flex-1 space-y-1.5">
-            <label htmlFor="bridge-phone-input" className="block text-xs font-bold text-slate-700">
-              رقم هاتف حساب WhatsApp Messenger (بالرمز الدولي)
-            </label>
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="bridge-phone-input"
-                type="tel"
-                dir="ltr"
-                value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder="+973 3912 3456"
-                className="w-full min-h-[46px] pr-10 pl-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 focus:outline-none font-mono tabular-nums text-sm text-left"
-              />
-            </div>
+        {pairingMethod === 'qr' && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 font-medium flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              بما أن Orderi والواتساب العادي على نفس الهاتف، لن تتمكن من مسح شاشة نفس الهاتف بالكاميرا. اختر{' '}
+              <button
+                type="button"
+                onClick={() => setPairingMethod('pairing_code')}
+                className="font-black underline text-emerald-800 cursor-pointer"
+              >
+                Pairing Code
+              </button>{' '}
+              للربط المباشر على نفس الجهاز خلال ثوانٍ.
+            </span>
           </div>
+        )}
+
+        <form onSubmit={handlePairSubmit} className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+          {pairingMethod === 'pairing_code' && (
+            <div className="flex-1 space-y-1.5">
+              <label htmlFor="bridge-phone-input" className="block text-xs font-bold text-slate-700">
+                رقم هاتف حساب WhatsApp Messenger (بالرمز الدولي)
+              </label>
+              <div className="relative">
+                <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="bridge-phone-input"
+                  type="tel"
+                  dir="ltr"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="+973 3912 3456"
+                  className="w-full min-h-[46px] pr-10 pl-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 focus:outline-none font-mono tabular-nums text-sm text-left"
+                />
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={
               isSubmitting ||
               status.state === 'Connecting' ||
-              status.state === 'Reconnecting' ||
-              status.state === 'Waiting for Pairing' ||
-              status.state === 'Connected'
+              status.state === 'Connected' ||
+              (status.state === 'Reconnecting' && Boolean(status.connectedJid))
             }
-            className="min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+            className={`min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 ${
+              pairingMethod === 'qr' ? 'w-full sm:w-auto' : ''
+            }`}
           >
-            {status.state === 'Connecting' || status.state === 'Reconnecting' ? (
+            {status.state === 'Connecting' || (status.state === 'Reconnecting' && Boolean(status.connectedJid)) ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
                 <span>
                   {pairingRequestPending && status.state === 'Connecting'
-                    ? 'جاري إنشاء رمز الربط...'
+                    ? pairingMethod === 'qr'
+                      ? 'جاري تجهيز رمز QR...'
+                      : 'جاري إنشاء رمز الربط...'
                     : 'جاري استعادة الجلسة والاتصال...'}
                 </span>
               </>
             ) : status.state === 'Waiting for Pairing' ? (
               <>
-                <KeyRound className="w-4 h-4" />
-                <span>أدخل رمز الربط في واتساب</span>
+                {pairingMethod === 'qr' ? <QrCode className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
+                <span>{pairingMethod === 'qr' ? 'تحديث رمز QR' : 'إنشاء رمز ربط جديد'}</span>
               </>
             ) : status.state === 'Connected' ? (
               <>
@@ -471,12 +600,36 @@ export function WhatsAppBridgeView({
               </>
             ) : (
               <>
-                <Smartphone className="w-4 h-4" />
-                <span>ربط واتساب</span>
+                {pairingMethod === 'qr' ? <QrCode className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
+                <span>{pairingMethod === 'qr' ? 'إنشاء رمز QR للربط' : 'ربط واتساب'}</span>
               </>
             )}
           </button>
         </form>
+
+        {/* Active QR Code Box */}
+        {status.qrCodeDataUrl && status.state === 'Waiting for Pairing' && (
+          <div
+            data-testid="bridge-qr-code-box"
+            className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-5"
+          >
+            <div className="p-2.5 rounded-2xl bg-white border border-emerald-300 shadow-xs shrink-0">
+              <img
+                src={status.qrCodeDataUrl}
+                alt="WhatsApp Bridge QR Code"
+                className="w-44 h-44 object-contain"
+              />
+            </div>
+            <div className="space-y-2 text-xs text-emerald-950">
+              <p className="text-sm font-black text-emerald-900">امسح رمز QR من تطبيق WhatsApp Messenger</p>
+              <ol className="space-y-1.5 font-medium leading-relaxed">
+                <li>1. افتح تطبيق <strong>WhatsApp Messenger</strong>.</li>
+                <li>2. انتقل إلى: <strong>الإعدادات ← الأجهزة المرتبطة ← ربط جهاز</strong>.</li>
+                <li>3. وجّه الكاميرا نحو رمز QR الظاهر هنا وانتظر تأكيد الاتصال تلقائياً.</li>
+              </ol>
+            </div>
+          </div>
+        )}
 
         {/* Active Pairing Code Box */}
         {status.pairingCode && (

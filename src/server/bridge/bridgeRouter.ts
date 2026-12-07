@@ -115,7 +115,7 @@ export function createBridgeRouter(
 
   router.get('/keepalive', requireBridgeAuth, (req: AuthenticatedBridgeRequest, res) => {
     let status = supervisor.getStatus(req.bridgeUserId!);
-    if (status.phoneNumber && status.state === 'Disconnected') {
+    if (status.state === 'Disconnected' && supervisor.canResumePersistedSession(req.bridgeUserId!)) {
       status = supervisor.resumeSession(req.bridgeUserId!);
     }
     return res.json({
@@ -128,8 +128,9 @@ export function createBridgeRouter(
 
   router.get('/session', requireBridgeAuth, (req: AuthenticatedBridgeRequest, res) => {
     let status = supervisor.getStatus(req.bridgeUserId!);
-    // Persisted sessions are resumed only after the caller has received a fresh, licensed Bridge token.
-    if (status.phoneNumber && status.state === 'Disconnected') {
+    // Persisted sessions are resumed only after the caller has received a fresh, licensed Bridge token
+    // AND the session was previously paired (autoResume === true).
+    if (status.state === 'Disconnected' && supervisor.canResumePersistedSession(req.bridgeUserId!)) {
       status = supervisor.resumeSession(req.bridgeUserId!);
     }
     return res.json({ success: true, status });
@@ -137,8 +138,9 @@ export function createBridgeRouter(
 
   router.post('/session/connect', requireBridgeAuth, (req: AuthenticatedBridgeRequest, res) => {
     const phoneNumber = String(req.body?.phoneNumber || '').trim();
-    console.info('[Orderi Bridge] Pairing request received.');
-    const status = supervisor.startPairing(req.bridgeUserId!, phoneNumber);
+    const pairingMethod = req.body?.pairingMethod === 'qr' ? 'qr' : 'pairing_code';
+    console.info(`[Orderi Bridge] Pairing request received (method=${pairingMethod}).`);
+    const status = supervisor.startPairing(req.bridgeUserId!, phoneNumber, pairingMethod);
     console.info(`[Orderi Bridge] Pairing request accepted; initial state=${status.state}; errorCode=${status.errorCode || 'none'}.`);
     return res.json({ success: true, status });
   });

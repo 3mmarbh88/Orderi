@@ -4283,25 +4283,41 @@ function OrderiApp({
               handleUpdateFilter({ ...filter, preferBridgeOutreach: enabled });
               showToast(enabled ? 'سيتم تفضيل Bridge لإرسال القبول تلقائياً بالخلفية' : 'سيتم استخدام الإشعارات الأصلية لإرسال القبول');
             }}
-            onConnect={async (phoneNumber) => {
+            onConnect={async (phoneNumber, pairingMethod = 'pairing_code') => {
               if (!isActivated) { showToast('🔒 يلزم اعتماد الترخيص الرسمي أولاً.'); return; }
+              if (filter.whatsAppBridgeEnabled === false) {
+                handleUpdateFilter({ ...filter, whatsAppBridgeEnabled: true });
+              }
               try {
-                const next = await orderiBridgeClient.connectWithPhoneNumber(phoneNumber);
+                const next = await orderiBridgeClient.connectWithPhoneNumber(phoneNumber, pairingMethod);
                 setBridgeStatus(next);
-                showToast(
-                  next.pairingCode
-                    ? `تم توليد رمز الربط: ${next.pairingCode}`
-                    : 'جاري تجهيز جلسة WhatsApp Bridge...'
-                );
+                if (next.state === 'Error' || next.state === 'Session Expired') {
+                  showToast(next.errorMessage || 'تعذر بدء جلسة الربط مع الخادم');
+                } else {
+                  showToast(
+                    next.pairingCode
+                      ? `تم توليد رمز الربط: ${next.pairingCode}`
+                      : next.qrCodeDataUrl
+                      ? 'امسح رمز QR من تطبيق واتساب الآن'
+                      : 'جاري تجهيز جلسة WhatsApp Bridge...'
+                  );
+                }
               } catch (err: any) {
                 showToast(err?.message || 'تعذر بدء جلسة الربط مع الخادم');
               }
             }}
             onReconnect={async () => {
+              if (filter.whatsAppBridgeEnabled === false) {
+                handleUpdateFilter({ ...filter, whatsAppBridgeEnabled: true });
+              }
               try {
                 const next = await orderiBridgeClient.reconnect();
                 setBridgeStatus(next);
-                showToast('جاري إعادة الاتصال بجلسة WhatsApp Bridge...');
+                if (next.state === 'Error' || next.state === 'Session Expired') {
+                  showToast(next.errorMessage || 'تعذر إعادة الاتصال بـ Bridge');
+                } else {
+                  showToast('جاري إعادة الاتصال بجلسة WhatsApp Bridge...');
+                }
               } catch (err: any) {
                 showToast(err?.message || 'تعذر إعادة الاتصال بـ Bridge');
               }
@@ -4430,14 +4446,20 @@ function OrderiApp({
         }}
         onOpenAPKModal={() => setIsAPKModalOpen(true)}
         bridgeStatus={bridgeStatus}
-        onConnectBridge={async (phoneNumber) => {
+        onConnectBridge={async (phoneNumber, pairingMethod: 'pairing_code' | 'qr' = 'pairing_code') => {
           if (!isActivated) { showToast('🔒 يلزم اعتماد الترخيص الرسمي أولاً.'); return; }
-          const next = await orderiBridgeClient.connectWithPhoneNumber(phoneNumber);
+          if (filter.whatsAppBridgeEnabled === false) {
+            handleUpdateFilter({ ...filter, whatsAppBridgeEnabled: true });
+          }
+          const next = await orderiBridgeClient.connectWithPhoneNumber(phoneNumber, pairingMethod);
           setBridgeStatus(next);
           return next;
         }}
         onReconnectBridge={async () => {
           if (!isActivated) { showToast('🔒 يلزم اعتماد الترخيص الرسمي أولاً.'); return; }
+          if (filter.whatsAppBridgeEnabled === false) {
+            handleUpdateFilter({ ...filter, whatsAppBridgeEnabled: true });
+          }
           const next = await orderiBridgeClient.reconnect();
           setBridgeStatus(next);
           return next;

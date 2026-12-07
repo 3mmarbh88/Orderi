@@ -150,7 +150,10 @@ export async function restoreBridgeStateFromSupabase(options: {
   await ensurePrivateBucket(baseUrl, headers, bucket);
 
   const localFiles = await collectFiles(options.stateDir);
-  if (Object.keys(localFiles).length > 0) return { restored: false, fileCount: 0 };
+  const hasPersistedSessionData = Object.keys(localFiles).some(
+    (rel) => rel.startsWith('sessions/') && (rel.endsWith('/meta.json') || rel.includes('/auth/'))
+  );
+  if (hasPersistedSessionData) return { restored: false, fileCount: 0 };
 
   const response = await fetch(
     `${baseUrl}/object/authenticated/${encodeURIComponent(bucket)}/${SNAPSHOT_OBJECT}`,
@@ -198,6 +201,8 @@ export async function restoreBridgeStateFromSupabase(options: {
     const destination = path.resolve(options.stateDir, relative);
     const root = path.resolve(options.stateDir) + path.sep;
     if (!destination.startsWith(root)) continue;
+    // Never overwrite a valid existing local master key on restore
+    if (relative === '.bridge-master.key' && localFiles['.bridge-master.key']) continue;
     await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
     const temporary = `${destination}.restore.tmp`;
     await fs.writeFile(temporary, Buffer.from(encoded, 'base64'), { mode: 0o600 });
@@ -205,6 +210,12 @@ export async function restoreBridgeStateFromSupabase(options: {
     restoredCount += 1;
   }
   return { restored: restoredCount > 0, fileCount: restoredCount };
+}
+
+export interface BridgeBackupController {
+  (): Promise<void>;
+  triggerNow: () => Promise<void>;
+  triggerDebounced: (delayMs?: number) => void;
 }
 
 export function startBridgeStateBackup(options: {
@@ -215,68 +226,77 @@ export function startBridgeStateBackup(options: {
   encryptionSecret: string;
   bucket?: string;
   intervalMs?: number;
-}): () => Promise<void> {
+}): BridgeBackupController {
   const bucket = options.bucket || 'orderi-bridge-state';
   const baseUrl = storageBaseUrl(options.supabaseUrl);
   const headers = storageAuthHeaders(options.supabaseSecretKey, options.supabaseServiceRoleKey);
   let running = false;
+  let dirtyDuringRun = false;
   let stopped = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const backup = async (): Promise<void> => {
-    if (running || stopped) return;
+    if (stopped) return;
+    if (running) {
+      dirtyDuringRun = true;
+      return;
+    }
     running = true;
     try {
-      const files = await collectFiles(options.stateDir);
-      if (Object.keys(files).length === 0) return;
-      const snapshot: BridgeStateSnapshot = {
-        version: 1,
-        savedAt: new Date().toISOString(),
-        files,
-      };
-      const envelope = encryptBridgePayload(JSON.stringify(snapshot), options.encryptionSecret, SNAPSHOT_CONTEXT);
-      const uploadUrl = `${baseUrl}/object/${encodeURIComponent(bucket)}/${SNAPSHOT_OBJECT}`;
-      let uploaded = false;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        let response: Response;
-        try {
-          response = await fetch(uploadUrl, {
-            method: 'POST',
-            headers: {
-              ...headers,
-              'Content-Type': 'text/plain',
-              'x-upsert': 'true',
-            },
-            body: envelope,
-            signal: AbortSignal.timeout(20_000),
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'network error';
-          if (attempt === 3) {
-            throw new Error(`Supabase Bridge state backup failed after 3 attempts: ${safeStorageError(message)}.`);
+      do {
+        dirtyDuringRun = false;
+        const files = await collectFiles(options.stateDir);
+        if (Object.keys(files).length === 0) continue;
+        const snapshot: BridgeStateSnapshot = {
+          version: 1,
+          savedAt: new Date().toISOString(),
+          files,
+        };
+        const envelope = encryptBridgePayload(JSON.stringify(snapshot), options.encryptionSecret, SNAPSHOT_CONTEXT);
+        const uploadUrl = `${baseUrl}/object/${encodeURIComponent(bucket)}/${SNAPSHOT_OBJECT}`;
+        let uploaded = false;
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          let response: Response;
+          try {
+            response = await fetch(uploadUrl, {
+              method: 'POST',
+              headers: {
+                ...headers,
+                'Content-Type': 'text/plain',
+                'x-upsert': 'true',
+              },
+              body: envelope,
+              signal: AbortSignal.timeout(20_000),
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'network error';
+            if (attempt === 3) {
+              throw new Error(`Supabase Bridge state backup failed after 3 attempts: ${safeStorageError(message)}.`);
+            }
+            console.warn(`[Orderi Bridge] State backup network error; retry ${attempt + 1}/3.`);
+            await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+            continue;
           }
-          console.warn(`[Orderi Bridge] State backup network error; retry ${attempt + 1}/3.`);
+
+          if (response.ok) {
+            uploaded = true;
+            break;
+          }
+
+          const retryable = response.status === 408 || response.status === 425 ||
+            response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === 3) {
+            throw new Error(`Supabase Bridge state backup failed (HTTP ${response.status}) after ${attempt} attempt(s).`);
+          }
+          console.warn(
+            `[Orderi Bridge] State backup returned HTTP ${response.status}; retry ${attempt + 1}/3.`
+          );
           await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
-          continue;
         }
-
-        if (response.ok) {
-          uploaded = true;
-          break;
+        if (!uploaded) {
+          throw new Error('Supabase Bridge state backup did not complete after retries.');
         }
-
-        const retryable = response.status === 408 || response.status === 425 ||
-          response.status === 429 || response.status >= 500;
-        if (!retryable || attempt === 3) {
-          throw new Error(`Supabase Bridge state backup failed (HTTP ${response.status}) after ${attempt} attempt(s).`);
-        }
-        console.warn(
-          `[Orderi Bridge] State backup returned HTTP ${response.status}; retry ${attempt + 1}/3.`
-        );
-        await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
-      }
-      if (!uploaded) {
-        throw new Error('Supabase Bridge state backup did not complete after retries.');
-      }
+      } while (dirtyDuringRun && !stopped);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown backup error';
       console.error('[Orderi Bridge] Encrypted state backup failed:', message);
@@ -285,19 +305,43 @@ export function startBridgeStateBackup(options: {
     }
   };
 
-  // Persist an initial snapshot immediately; subsequent updates use the interval.
+  // Persist an initial snapshot immediately; subsequent updates use the interval or immediate event triggers.
   void backup();
   const timer = setInterval(() => void backup(), options.intervalMs || 15_000);
   timer.unref?.();
 
-  return async () => {
+  const stop = (async () => {
     stopped = true;
     clearInterval(timer);
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
     while (running) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     stopped = false;
     await backup();
     stopped = true;
+  }) as BridgeBackupController;
+
+  stop.triggerNow = async () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    await backup();
   };
+
+  stop.triggerDebounced = (delayMs = 500) => {
+    if (stopped) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      void backup();
+    }, delayMs);
+    debounceTimer.unref?.();
+  };
+
+  return stop;
 }

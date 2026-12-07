@@ -78,7 +78,7 @@ interface WhatsAppAutoSyncModalProps {
   onOpenSettings?: () => void;
   onOpenAPKModal?: () => void;
   bridgeStatus?: BridgeSessionStatus;
-  onConnectBridge?: (phoneNumber: string) => Promise<BridgeSessionStatus | void>;
+  onConnectBridge?: (phoneNumber: string, pairingMethod?: 'pairing_code' | 'qr') => Promise<BridgeSessionStatus | void>;
   onReconnectBridge?: () => Promise<BridgeSessionStatus | void>;
   onDisconnectBridge?: () => Promise<BridgeSessionStatus | void>;
   onRefreshBridgeStatus?: () => Promise<BridgeSessionStatus | void>;
@@ -120,6 +120,9 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
   );
   const effectiveBridgeStatus = propBridgeStatus || localBridgeStatus;
   const [bridgeSubmitting, setBridgeSubmitting] = useState(false);
+  const [bridgePairingMethod, setBridgePairingMethod] = useState<'pairing_code' | 'qr'>(
+    effectiveBridgeStatus.pairingMethod === 'qr' ? 'qr' : 'pairing_code'
+  );
   const [bridgeDisconnectError, setBridgeDisconnectError] = useState<string | null>(null);
   const [copiedBridgeCode, setCopiedBridgeCode] = useState(false);
   const [session, setSession] = useState<WhatsAppSessionData | null>(null);
@@ -548,23 +551,51 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
     session?.status === 'connected';
   const activeGroups = savedConnection?.groups || internalMyGroups;
 
+  const formatModalDateTime = (iso: string | null) => {
+    if (!iso) return '—';
+    try {
+      return new Date(iso).toLocaleString('ar-BH', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+    } catch {
+      return '—';
+    }
+  };
+
   const handleBridgePairSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = phoneNumberInput.replace(/[^\d+]/g, '').trim();
-    const digits = cleaned.replace(/\D/g, '');
-    if (digits.length < 8 || digits.length > 15) {
-      onShowToast('أدخل رقم WhatsApp Messenger كامل بالرمز الدولي (مثال: 97339123456)');
-      return;
+    if (bridgePairingMethod === 'pairing_code') {
+      const normalizedDigits = cleaned.replace(/\D/g, '').replace(/^00+/, '');
+      if (normalizedDigits.length < 8 || normalizedDigits.length > 15) {
+        onShowToast('أدخل رقم WhatsApp Messenger كامل بالرمز الدولي (مثال: 97339123456)');
+        return;
+      }
     }
     setBridgeSubmitting(true);
     try {
       const next = onConnectBridge
-        ? await onConnectBridge(cleaned)
-        : await orderiBridgeClient.connectWithPhoneNumber(cleaned);
-      if (next && 'pairingCode' in next && next.pairingCode) {
+        ? await onConnectBridge(cleaned, bridgePairingMethod)
+        : await orderiBridgeClient.connectWithPhoneNumber(cleaned, bridgePairingMethod);
+      if (!next) {
+        return;
+      }
+      if (next.state === 'Error' || next.state === 'Session Expired') {
+        onShowToast(next.errorMessage || 'تعذر بدء جلسة الربط مع خادم WhatsApp Bridge');
+      } else if ('pairingCode' in next && next.pairingCode) {
         onShowToast(`تم استخراج رمز الربط: ${next.pairingCode}`);
+      } else if ('qrCodeDataUrl' in next && next.qrCodeDataUrl) {
+        onShowToast('امسح رمز QR من تطبيق WhatsApp Messenger الآن');
       } else {
-        onShowToast('جاري الاتصال بخادم واتساب واستخراج رمز الربط...');
+        onShowToast(
+          bridgePairingMethod === 'qr'
+            ? 'جاري تجهيز رمز QR للربط...'
+            : 'جاري الاتصال بخادم واتساب واستخراج رمز الربط...'
+        );
       }
     } catch (err: any) {
       onShowToast(err?.message || 'تعذر الاتصال بخادم WhatsApp Bridge');
@@ -776,45 +807,112 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
                   </div>
                 )}
 
-                {/* Phone Number Input Form */}
+                {/* Pairing Method Switcher */}
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70">
+                  <button
+                    type="button"
+                    onClick={() => setBridgePairingMethod('pairing_code')}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      bridgePairingMethod === 'pairing_code'
+                        ? 'bg-white text-emerald-800 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>رمز الاقتران (نفس الهاتف)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBridgePairingMethod('qr')}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      bridgePairingMethod === 'qr'
+                        ? 'bg-white text-emerald-800 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>مسح QR (هاتف ثانٍ)</span>
+                  </button>
+                </div>
+
+                {bridgePairingMethod === 'qr' && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-950 font-medium">
+                    تنبيه: إذا كان الواتساب العادي على نفس هذا الهاتف فاستخدم{' '}
+                    <button
+                      type="button"
+                      onClick={() => setBridgePairingMethod('pairing_code')}
+                      className="font-black underline text-emerald-800 cursor-pointer"
+                    >
+                      رمز الاقتران (Pairing Code)
+                    </button>{' '}
+                    لأن مسح QR يتطلب كاميرا جهاز آخر.
+                  </div>
+                )}
+
+                {/* Phone Number Input Form or QR Generate Trigger */}
                 <form onSubmit={handleBridgePairSubmit} className="space-y-2.5">
-                  <label htmlFor="modal-messenger-phone" className="block text-xs font-bold text-slate-700">
-                    رقم حساب WhatsApp Messenger بالرمز الدولي (مثال: 97339123456)
-                  </label>
+                  {bridgePairingMethod === 'pairing_code' && (
+                    <label htmlFor="modal-messenger-phone" className="block text-xs font-bold text-slate-700">
+                      رقم حساب WhatsApp Messenger بالرمز الدولي (مثال: 97339123456)
+                    </label>
+                  )}
                   <div className="flex flex-col sm:flex-row gap-2.5">
-                    <div className="relative flex-1 min-w-0">
-                      <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="modal-messenger-phone"
-                        type="tel"
-                        dir="ltr"
-                        inputMode="tel"
-                        value={phoneNumberInput}
-                        onChange={(e) => setPhoneNumberInput(e.target.value)}
-                        placeholder="+973 3912 3456"
-                        className="w-full min-h-[46px] pr-10 pl-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-base sm:text-sm font-mono font-bold text-slate-900 text-left outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 tabular-nums"
-                      />
-                    </div>
+                    {bridgePairingMethod === 'pairing_code' && (
+                      <div className="relative flex-1 min-w-0">
+                        <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="modal-messenger-phone"
+                          type="tel"
+                          dir="ltr"
+                          inputMode="tel"
+                          value={phoneNumberInput}
+                          onChange={(e) => setPhoneNumberInput(e.target.value)}
+                          placeholder="+973 3912 3456"
+                          className="w-full min-h-[46px] pr-10 pl-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-base sm:text-sm font-mono font-bold text-slate-900 text-left outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 tabular-nums"
+                        />
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={bridgeSubmitting || effectiveBridgeStatus.state === 'Connecting'}
                       data-testid="modal-request-pairing-btn"
-                      className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-xs sm:text-sm disabled:opacity-55 shadow-sm shrink-0 whitespace-nowrap cursor-pointer transition-all inline-flex items-center justify-center gap-2"
+                      className={`w-full ${bridgePairingMethod === 'qr' ? '' : 'sm:w-auto'} min-h-[46px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-xs sm:text-sm disabled:opacity-55 shadow-sm shrink-0 whitespace-nowrap cursor-pointer transition-all inline-flex items-center justify-center gap-2`}
                     >
                       {bridgeSubmitting || effectiveBridgeStatus.state === 'Connecting' ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>جاري استخراج الرمز...</span>
+                          <span>{bridgePairingMethod === 'qr' ? 'جاري تجهيز QR...' : 'جاري استخراج الرمز...'}</span>
                         </>
                       ) : (
                         <>
-                          <KeyRound className="w-4 h-4" />
-                          <span>استخراج رمز الربط</span>
+                          {bridgePairingMethod === 'qr' ? <QrCode className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
+                          <span>{bridgePairingMethod === 'qr' ? 'إنشاء رمز QR للربط' : 'استخراج رمز الربط'}</span>
                         </>
                       )}
                     </button>
                   </div>
                 </form>
+
+                {/* Active QR Code Display */}
+                {effectiveBridgeStatus.qrCodeDataUrl && effectiveBridgeStatus.state === 'Waiting for Pairing' && (
+                  <div
+                    data-testid="modal-qr-code-card"
+                    className="p-3.5 sm:p-4 rounded-xl border-2 border-emerald-500 bg-emerald-50/80 flex flex-col sm:flex-row items-center gap-4"
+                  >
+                    <div className="p-2 rounded-xl bg-white border border-emerald-300 shrink-0">
+                      <img
+                        src={effectiveBridgeStatus.qrCodeDataUrl}
+                        alt="WhatsApp Bridge QR Code"
+                        className="w-36 h-36 object-contain"
+                      />
+                    </div>
+                    <ol className="space-y-1 text-xs text-emerald-950 leading-relaxed">
+                      <li>1. افتح تطبيق <strong>WhatsApp Messenger</strong>.</li>
+                      <li>2. ادخل إلى: <strong>الإعدادات ← الأجهزة المرتبطة ← ربط جهاز</strong>.</li>
+                      <li>3. امسح رمز QR أعلاه وانتظر تأكيد الاتصال تلقائياً.</li>
+                    </ol>
+                  </div>
+                )}
 
                 {/* Active 8-Char Pairing Code Display */}
                 {effectiveBridgeStatus.pairingCode && (
@@ -903,6 +1001,21 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
                         </strong>
                       </div>
                     </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 pt-1">
+                      <div>
+                        <span>آخر اتصال: </span>
+                        <strong className="text-slate-800 tabular-nums">
+                          {formatModalDateTime(effectiveBridgeStatus.lastConnectedAt)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>آخر رسالة: </span>
+                        <strong className="text-slate-800 tabular-nums">
+                          {formatModalDateTime(effectiveBridgeStatus.lastMessageAt)}
+                        </strong>
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -921,15 +1034,17 @@ export const WhatsAppAutoSyncModal: React.FC<WhatsAppAutoSyncModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {effectiveBridgeStatus.state !== 'Disconnected' && (
                     <>
-                      <button
-                        type="button"
-                        disabled={bridgeSubmitting || effectiveBridgeStatus.state === 'Connecting'}
-                        onClick={() => void handleBridgeReconnect()}
-                        className="flex-1 sm:flex-none min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${bridgeSubmitting ? 'animate-spin' : ''}`} />
-                        <span>إعادة الاتصال</span>
-                      </button>
+                      {effectiveBridgeStatus.state !== 'Waiting for Pairing' && (
+                        <button
+                          type="button"
+                          disabled={bridgeSubmitting || effectiveBridgeStatus.state === 'Connecting'}
+                          onClick={() => void handleBridgeReconnect()}
+                          className="flex-1 sm:flex-none min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${bridgeSubmitting ? 'animate-spin' : ''}`} />
+                          <span>إعادة الاتصال</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"

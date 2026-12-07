@@ -4,6 +4,7 @@ import { WhatsAppBridgeSupervisor } from './src/server/bridge/bridgeSupervisor';
 import { createBridgeRouter } from './src/server/bridge/bridgeRouter';
 import { BridgeWsHub } from './src/server/bridge/bridgeWsServer';
 import {
+  BridgeBackupController,
   restoreBridgeStateFromSupabase,
   startBridgeStateBackup,
   supabaseApiHeaders,
@@ -58,6 +59,35 @@ async function startBridgeService(): Promise<void> {
     next();
   });
 
+  let supervisorRef: WhatsAppBridgeSupervisor | null = null;
+  const authServerBaseUrl = (process.env.ORDERI_AUTH_SERVER_URL || 'https://orderi-server.onrender.com').replace(/\/+$/, '');
+
+  async function resolveViaOrderiAuthServer(sessionToken: string): Promise<string | null> {
+    try {
+      const response = await fetch(`${authServerBaseUrl}/api/auth/subscription`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return null;
+      const payload = (await response.json()) as {
+        active?: boolean;
+        subscription?: { user_id?: string; expires_at?: string };
+        user?: { id?: string };
+      };
+      const expiresAtMs = payload?.subscription?.expires_at ? Date.parse(payload.subscription.expires_at) : null;
+      const active =
+        payload?.active === true && (!expiresAtMs || (Number.isFinite(expiresAtMs) && expiresAtMs > Date.now()));
+      const userId = String(payload?.subscription?.user_id || payload?.user?.id || '').trim();
+      if (!active || !userId) return null;
+      supervisorRef?.markUserLicensed(userId, expiresAtMs);
+      console.info('[Orderi Bridge] Orderi auth validated via auth server fallback.');
+      return userId;
+    } catch {
+      return null;
+    }
+  }
+
   async function resolveOrderiUser(req: Request): Promise<string | null> {
     const authHeader = String(req.headers.authorization || '');
     if (!authHeader.toLowerCase().startsWith('bearer ')) {
@@ -87,11 +117,13 @@ async function startBridgeService(): Promise<void> {
       const sessionResponse = await fetch(sessionUrl, { headers });
       if (!sessionResponse.ok) {
         console.error(`[Orderi Bridge] Orderi auth lookup failed: auth_sessions returned HTTP ${sessionResponse.status}.`);
-        return null;
+        return resolveViaOrderiAuthServer(sessionToken);
       }
       const sessions = await sessionResponse.json() as Array<{ captain_id?: string; expires_at?: string }>;
       const session = sessions[0];
       if (!session) {
+        const fallbackUserId = await resolveViaOrderiAuthServer(sessionToken);
+        if (fallbackUserId) return fallbackUserId;
         console.warn('[Orderi Bridge] Orderi auth rejected: no matching auth_sessions row in configured Supabase project.');
         return null;
       }
@@ -121,7 +153,7 @@ async function startBridgeService(): Promise<void> {
       }
       if (!captainResponse.ok) {
         console.error(`[Orderi Bridge] Orderi auth lookup failed: captains returned HTTP ${captainResponse.status}.`);
-        return null;
+        return resolveViaOrderiAuthServer(sessionToken);
       }
       const captains = await captainResponse.json() as Array<{ id?: string; is_active?: boolean }>;
       const captain = captains[0];
@@ -133,12 +165,14 @@ async function startBridgeService(): Promise<void> {
         console.warn('[Orderi Bridge] Orderi auth rejected: captain account is inactive.');
         return null;
       }
+      const captainId = String(captain.id);
+      supervisorRef?.markUserLicensed(captainId, expiresAt);
       console.info('[Orderi Bridge] Orderi auth validated successfully.');
-      return String(captain.id);
+      return captainId;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown network error';
       console.error('[Orderi Bridge] Orderi auth lookup threw an error:', message);
-      return null;
+      return resolveViaOrderiAuthServer(sessionToken);
     }
   }
 
@@ -166,6 +200,7 @@ async function startBridgeService(): Promise<void> {
   }
 
   let bridgeWsHub: BridgeWsHub | null = null;
+  let stateBackupController: BridgeBackupController | null = null;
   const supervisor = new WhatsAppBridgeSupervisor({
     stateDir,
     masterSecret: encryptionSecret,
@@ -174,8 +209,10 @@ async function startBridgeService(): Promise<void> {
       onGroupMessage: (userId, event) => bridgeWsHub?.broadcastGroupMessage(userId, event),
       onPrivateReply: (userId, event) => bridgeWsHub?.broadcastPrivateReply(userId, event),
       onSessionExpired: (userId, reason) => bridgeWsHub?.broadcastSessionExpired(userId, reason),
+      onAuthStateUpdated: () => stateBackupController?.triggerDebounced(400),
     },
   });
+  supervisorRef = supervisor;
 
   app.get('/api/bridge/health', (_req, res) => {
     res.json({
@@ -188,12 +225,12 @@ async function startBridgeService(): Promise<void> {
   });
 
   app.use('/api/bridge/auth/session', rateLimit(12, 60_000));
-  app.use('/api/bridge/session/connect', rateLimit(5, 10 * 60_000));
+  app.use('/api/bridge/session/connect', rateLimit(12, 10 * 60_000));
   app.use('/api/bridge', createBridgeRouter(supervisor, resolveOrderiUser));
 
   const server = http.createServer(app);
   bridgeWsHub = new BridgeWsHub(server, supervisor);
-  const stopStateBackup = startBridgeStateBackup({
+  stateBackupController = startBridgeStateBackup({
     stateDir,
     supabaseUrl,
     supabaseSecretKey: supabaseSecret,
@@ -202,6 +239,7 @@ async function startBridgeService(): Promise<void> {
     bucket,
     intervalMs: 15_000,
   });
+  const stopStateBackup = stateBackupController;
 
   server.listen(port, '0.0.0.0', () => {
     console.log(`[Orderi Bridge] Listening on 0.0.0.0:${port}`);

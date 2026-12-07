@@ -43,8 +43,23 @@ export function resolveBridgeMasterSecret(stateDir: string): string {
   return generated;
 }
 
+const derivedAesKeyCache = new Map<string, Buffer>();
+
 function deriveAesKey(masterSecret: string, context = 'auth-state'): Buffer {
-  return crypto.scryptSync(masterSecret, `${KEY_DERIVATION_SALT}:${context}`, 32);
+  const cacheKey = crypto
+    .createHash('sha256')
+    .update(`${masterSecret}:${context}`)
+    .digest('hex');
+  const cached = derivedAesKeyCache.get(cacheKey);
+  if (cached) return cached;
+
+  const derived = crypto.scryptSync(masterSecret, `${KEY_DERIVATION_SALT}:${context}`, 32);
+  if (derivedAesKeyCache.size > 64) {
+    const oldestKey = derivedAesKeyCache.keys().next().value;
+    if (oldestKey) derivedAesKeyCache.delete(oldestKey);
+  }
+  derivedAesKeyCache.set(cacheKey, derived);
+  return derived;
 }
 
 export function encryptBridgePayload(plaintext: string, masterSecret: string, context = 'auth-state'): string {

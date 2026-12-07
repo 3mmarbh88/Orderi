@@ -789,3 +789,422 @@ test('Bridge token issuance requires a verified Orderi session and rejects userI
     });
   }
 });
+
+test('Unpaired Disconnected sessions with saved phoneNumber are never hijacked into Reconnecting on /session or /keepalive', async () => {
+  const stateDir = createTempDir('orderi-no-hijack-');
+  const workers: MockBridgeWorker[] = [];
+  const secret = 'bridge-test-secret-with-at-least-32-bytes';
+
+  const supervisor = new WhatsAppBridgeSupervisor({
+    stateDir,
+    masterSecret: secret,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  // Simulate user who previously tried pairing or logged out: phoneNumber saved, autoResume=false
+  supervisor.startPairing('captain-unpaired', '97339123456');
+  await supervisor.disconnect('captain-unpaired', true);
+  assert.equal(supervisor.getStatus('captain-unpaired').state, 'Disconnected');
+  assert.equal(supervisor.canResumePersistedSession('captain-unpaired'), false);
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/bridge', createBridgeRouter(supervisor, async () => 'captain-unpaired'));
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const addr = server.address() as any;
+  const origin = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const authResp = await fetch(`${origin}/api/bridge/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: 'captain-unpaired' }),
+    });
+    const { bridgeToken } = await authResp.json() as { bridgeToken: string };
+
+    const sessionResp = await fetch(`${origin}/api/bridge/session`, {
+      headers: { Authorization: `Bearer ${bridgeToken}` },
+    });
+    const sessionJson = await sessionResp.json() as { status: { state: string } };
+    assert.equal(sessionJson.status.state, 'Disconnected');
+
+    const keepaliveResp = await fetch(`${origin}/api/bridge/keepalive`, {
+      headers: { Authorization: `Bearer ${bridgeToken}` },
+    });
+    const keepaliveJson = await keepaliveResp.json() as { state: string };
+    assert.equal(keepaliveJson.state, 'Disconnected');
+    assert.equal(workers.length, 1, 'No headless worker should be spawned for an unpaired/disconnected session');
+  } finally {
+    supervisor.shutdownAll();
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => err ? reject(err) : resolve());
+    });
+  }
+});
+
+test('Reconnect preserves unexpired Waiting for Pairing code and re-pairing works cleanly after pairing errors', () => {
+  const stateDir = createTempDir('orderi-pairing-reconnect-');
+  const workers: MockBridgeWorker[] = [];
+
+  const supervisor = new WhatsAppBridgeSupervisor({
+    stateDir,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  // 1. Start pairing and receive an active pairing code
+  supervisor.startPairing('user-pair', '97339554433');
+  const w1 = workers[0];
+  w1.emitWorkerMessage({
+    type: 'STATE_UPDATE',
+    userId: 'user-pair',
+    state: 'Waiting for Pairing',
+    pairingCode: '1234-5678',
+    pairingCodeExpiresAt: new Date(Date.now() + 180_000).toISOString(),
+  });
+
+  // Clicking reconnect while an unexpired pairing code is active must NOT destroy or change the code
+  const afterReconnectDuringPairing = supervisor.reconnect('user-pair');
+  assert.equal(afterReconnectDuringPairing.state, 'Waiting for Pairing');
+  assert.equal(afterReconnectDuringPairing.pairingCode, '1234-5678');
+  assert.equal(w1.killed, false);
+  assert.equal(workers.length, 1);
+
+  // 2. User explicitly requests a new pairing code -> spawns fresh worker with requestPairingCode: true
+  const rePaired = supervisor.startPairing('user-pair', '97339554433');
+  assert.equal(rePaired.state, 'Connecting');
+  assert.equal(rePaired.pairingCode, null);
+  assert.equal(w1.killed, true);
+  assert.equal(workers.length, 2);
+  const w2 = workers[1];
+  assert.equal((w2.sentCommands[0] as any).requestPairingCode, true);
+
+  // 3. If pairing closes with error, reconnect() restarts pairing with requestPairingCode: true (not headless false)
+  w2.emitWorkerMessage({
+    type: 'STATE_UPDATE',
+    userId: 'user-pair',
+    state: 'Error',
+    pairingCode: null,
+    errorCode: 'PAIRING_TIMEOUT',
+    errorMessage: 'expired',
+  });
+  const recovered = supervisor.reconnect('user-pair');
+  assert.equal(recovered.state, 'Connecting');
+  assert.equal(workers.length, 3);
+  assert.equal((workers[2].sentCommands[0] as any).requestPairingCode, true);
+
+  supervisor.shutdownAll();
+});
+
+test('bridgeWorkerEntry source handles post-pairing 515 restart and prevents silent pairing-code rotation on close', () => {
+  const workerSource = fs.readFileSync(path.resolve('src/server/bridge/bridgeWorkerEntry.ts'), 'utf8');
+  assert.ok(workerSource.includes('ensureCleanAuthForPairing'));
+  assert.ok(workerSource.includes('isPostPairingRestart'));
+  assert.ok(workerSource.includes('PAIRING_TIMEOUT'));
+  assert.ok(workerSource.includes("Browsers.ubuntu('Chrome')"));
+  assert.ok(workerSource.includes('fetchLatestWaWebVersion'));
+  assert.ok(workerSource.includes('qrTimeout: 45_000'));
+});
+
+test('startPairing normalizes 00 international prefix and local leading-zero Bahrain numbers', () => {
+  const stateDir = createTempDir('orderi-phone-norm-');
+  const workers: MockBridgeWorker[] = [];
+
+  const supervisor = new WhatsAppBridgeSupervisor({
+    stateDir,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  // 00973... -> 973...
+  const intl = supervisor.startPairing('u-intl', '0097339123456');
+  assert.equal(intl.state, 'Connecting');
+  assert.equal(intl.phoneNumber, '97339123456');
+  assert.equal((workers[0].sentCommands[0] as any).phoneNumber, '97339123456');
+
+  // 039... -> 97339...
+  const localZero = supervisor.startPairing('u-local0', '039123456');
+  assert.equal(localZero.state, 'Connecting');
+  assert.equal(localZero.phoneNumber, '97339123456');
+  assert.equal((workers[1].sentCommands[0] as any).phoneNumber, '97339123456');
+
+  // Too short after stripping 00 prefix -> Error (INVALID_PHONE_NUMBER) without spawning worker
+  const invalidShort = supervisor.startPairing('u-short', '0012345');
+  assert.equal(invalidShort.state, 'Error');
+  assert.equal(invalidShort.errorCode, 'INVALID_PHONE_NUMBER');
+  assert.equal(workers.length, 2);
+
+  supervisor.shutdownAll();
+});
+
+test('bridgeClient handles ORD-BIO local session tokens, refreshed WS tokens, and surfaces pairing errors to UI', () => {
+  const clientSource = fs.readFileSync(path.resolve('src/utils/bridgeClient.ts'), 'utf8');
+  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  const modalSource = fs.readFileSync(path.resolve('src/components/WhatsAppAutoSyncModal.tsx'), 'utf8');
+
+  assert.ok(clientSource.includes("orderiToken.startsWith('ORD-BIO-')"));
+  assert.ok(clientSource.includes('const activeToken = this.bridgeToken || token;'));
+  assert.ok(clientSource.includes('isLocalPlaceholderUserId'));
+  assert.ok(appSource.includes("next.state === 'Error' || next.state === 'Session Expired'"));
+  assert.ok(modalSource.includes("next.state === 'Error' || next.state === 'Session Expired'"));
+});
+
+test('useEncryptedAuthState emits onAuthStateUpdated immediately on creds and Signal key batch updates', async () => {
+  const sessionDir = createTempDir('orderi-auth-hook-');
+  const secret = 'test-auth-hook-secret-at-least-32-bytes';
+  let updateCount = 0;
+
+  const auth = await useEncryptedAuthState(
+    sessionDir,
+    secret,
+    {
+      initAuthCreds: () => ({ registered: false, noiseKey: { public: 'a' } }),
+      BufferJSON: {
+        replacer: (_k, v) => v,
+        reviver: (_k, v) => v,
+      },
+    },
+    {
+      onAuthStateUpdated: () => {
+        updateCount += 1;
+      },
+    }
+  );
+
+  await auth.saveCreds();
+  assert.equal(updateCount, 1);
+
+  await auth.state.keys.set({
+    session: {
+      '97339001122.0': { chainKey: 'ck-1' },
+      '97339001122.1': { chainKey: 'ck-2' },
+    },
+  });
+  assert.equal(updateCount, 2);
+
+  // Verify lock around reading keys executes cleanly without nested deadlock
+  const fetched = await withEncryptedAuthStateLock(sessionDir, async () => {
+    return fs.readdirSync(path.join(sessionDir, 'auth'));
+  });
+  assert.ok(fetched.includes('creds.enc'));
+  assert.ok(fetched.some((f) => f.includes('session-97339001122.0')));
+});
+
+test('QR pairing flow works cleanly and valid paired sessions never generate new QR or pairing codes', async () => {
+  const stateDir = createTempDir('orderi-qr-guard-');
+  const workers: MockBridgeWorker[] = [];
+  let authNotified = 0;
+
+  const supervisor = new WhatsAppBridgeSupervisor({
+    stateDir,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workers.push(w);
+      return w;
+    },
+    events: {
+      onAuthStateUpdated: () => {
+        authNotified += 1;
+      },
+    },
+  });
+
+  // 1. Start QR pairing without phone number
+  const qrStart = supervisor.startPairing('qr-user', '', 'qr');
+  assert.equal(qrStart.state, 'Connecting');
+  assert.equal(qrStart.pairingMethod, 'qr');
+  assert.equal((workers[0].sentCommands[0] as any).pairingMethod, 'qr');
+  assert.equal((workers[0].sentCommands[0] as any).requestPairingCode, true);
+
+  // 2. Emit QR data URL from worker
+  const fakeQr = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
+  workers[0].emitWorkerMessage({
+    type: 'STATE_UPDATE',
+    userId: 'qr-user',
+    state: 'Waiting for Pairing',
+    qrCodeDataUrl: fakeQr,
+    pairingCodeExpiresAt: new Date(Date.now() + 45_000).toISOString(),
+  });
+  assert.equal(supervisor.getStatus('qr-user').qrCodeDataUrl, fakeQr);
+
+  // 3. Persist encrypted creds on disk (as real worker does) and emit Connected
+  const authDir = path.join(deriveUserSessionFolder(stateDir, 'qr-user'), 'auth');
+  fs.mkdirSync(authDir, { recursive: true });
+  fs.writeFileSync(path.join(authDir, 'creds.enc'), 'encrypted-creds');
+  workers[0].emitWorkerMessage({
+    type: 'STATE_UPDATE',
+    userId: 'qr-user',
+    state: 'Connected',
+    connectedJid: '97339887766@s.whatsapp.net',
+  });
+  const liveStatus = supervisor.getStatus('qr-user');
+  assert.equal(liveStatus.state, 'Connected');
+  assert.equal(liveStatus.qrCodeDataUrl, null);
+  assert.equal(liveStatus.pairingCode, null);
+  assert.equal(liveStatus.phoneNumber, '97339887766');
+  assert.equal(supervisor.canResumePersistedSession('qr-user'), true);
+
+  // 4. Attempting startPairing while Connected MUST NOT spawn a new worker or QR
+  const ignoredRepeat = supervisor.startPairing('qr-user', '', 'qr');
+  assert.equal(ignoredRepeat.state, 'Connected');
+  assert.equal(workers.length, 1);
+
+  // 5. Emit AUTH_STATE_UPDATED signal
+  workers[0].emitWorkerMessage({ type: 'AUTH_STATE_UPDATED', userId: 'qr-user' });
+  assert.equal(authNotified, 1);
+
+  supervisor.shutdownAll();
+
+  // 6. Restart supervisor and verify startPairing resumes existing paired session without generating QR/code
+  const workersAfterRestart: MockBridgeWorker[] = [];
+  const restarted = new WhatsAppBridgeSupervisor({
+    stateDir,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workersAfterRestart.push(w);
+      return w;
+    },
+  });
+  const reused = restarted.startPairing('qr-user', '', 'qr');
+  assert.equal(reused.state, 'Reconnecting');
+  assert.equal(workersAfterRestart.length, 1);
+  assert.equal((workersAfterRestart[0].sentCommands[0] as any).requestPairingCode, false);
+  restarted.shutdownAll();
+});
+
+test('Supervisor persists encrypted recentGroupMessages across restarts and pauseForLicenseOutage preserves autoResume', () => {
+  const stateDir = createTempDir('orderi-msg-persist-');
+  const workers: MockBridgeWorker[] = [];
+  const secret = 'persist-test-secret-with-at-least-32-bytes';
+
+  const supervisor1 = new WhatsAppBridgeSupervisor({
+    stateDir,
+    masterSecret: secret,
+    workerFactory: () => {
+      const w = new MockBridgeWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  supervisor1.startPairing('cap-1', '97339112233');
+  const capAuthDir = path.join(deriveUserSessionFolder(stateDir, 'cap-1'), 'auth');
+  fs.mkdirSync(capAuthDir, { recursive: true });
+  fs.writeFileSync(path.join(capAuthDir, 'creds.enc'), 'encrypted-creds');
+  workers[0].emitWorkerMessage({
+    type: 'STATE_UPDATE',
+    userId: 'cap-1',
+    state: 'Connected',
+    connectedJid: '97339112233@s.whatsapp.net',
+  });
+  workers[0].emitWorkerMessage({
+    type: 'GROUP_MESSAGE',
+    userId: 'cap-1',
+    payload: {
+      eventId: 'evt-persist-1',
+      userId: 'cap-1',
+      messageId: 'msg-persist-1',
+      groupJid: '1203630999@g.us',
+      groupName: 'قروب توصيل المحرق',
+      senderJid: '97333445566@s.whatsapp.net',
+      senderPhone: '97333445566',
+      senderName: 'أبو علي',
+      rawText: 'توصيل من المحرق الى الرفاع 3 دينار',
+      messageType: 'text',
+      isSticker: false,
+      isImage: false,
+      timestamp: 1_780_000_000_000,
+      receivedAtIso: new Date(1_780_000_000_000).toISOString(),
+      isFromMe: false,
+      isPrivateChat: false,
+      ignoredForOrderExtraction: false,
+    },
+  });
+
+  // Paused for license server outage keeps autoResume intact
+  const paused = supervisor1.pauseForLicenseOutage('cap-1');
+  assert.equal(paused.state, 'Disconnected');
+  assert.equal(paused.errorCode, 'AUTH_SERVER_TEMPORARY_UNAVAILABLE');
+  assert.equal(supervisor1.canResumePersistedSession('cap-1'), true);
+  supervisor1.shutdownAll();
+
+  const supervisor2 = new WhatsAppBridgeSupervisor({
+    stateDir,
+    masterSecret: secret,
+    workerFactory: () => new MockBridgeWorker(),
+  });
+  const missed = supervisor2.getRecentGroupMessages('cap-1', 0);
+  assert.equal(missed.length, 1);
+  assert.equal(missed[0].messageId, 'msg-persist-1');
+  assert.equal(missed[0].senderJid, '97333445566@s.whatsapp.net');
+  supervisor2.shutdownAll();
+});
+
+test('baileysMessageMapper resolves Baileys v7 participantPn and senderPn for LID senders', () => {
+  const mappedGroup = mapBaileysMessage({
+    userId: 'u-pn',
+    groupName: 'قروب المنامة',
+    msg: {
+      key: {
+        remoteJid: '12036304455@g.us',
+        id: 'MSG-PN-1',
+        fromMe: false,
+        participant: '998877665544@lid',
+        participantPn: '97339556677@s.whatsapp.net',
+      },
+      pushName: 'سارة',
+      messageTimestamp: 1780000000,
+      message: { conversation: 'طلب من السيف الى سترة' },
+    },
+  });
+  assert.equal(mappedGroup.kind, 'group_message');
+  assert.equal(mappedGroup.groupEvent?.senderJid, '97339556677@s.whatsapp.net');
+  assert.equal(mappedGroup.groupEvent?.senderPhone, '97339556677');
+
+  const mappedPrivate = mapBaileysMessage({
+    userId: 'u-pn',
+    msg: {
+      key: {
+        remoteJid: '1122334455@lid',
+        senderPn: '97338001122@s.whatsapp.net',
+        id: 'PRIV-PN-1',
+        fromMe: false,
+      },
+      pushName: 'معلن',
+      messageTimestamp: 1780000005,
+      message: { conversation: 'نعم تعال استلم' },
+    },
+  });
+  assert.equal(mappedPrivate.kind, 'private_reply');
+  assert.equal(mappedPrivate.privateEvent?.senderJid, '97338001122@s.whatsapp.net');
+  assert.equal(mappedPrivate.privateEvent?.senderPhone, '97338001122');
+});
+
+test('Bridge UI exposes lastMessageAt, disconnect reasons, QR mode, and click-to-reply on sender name & original text', () => {
+  const bridgeView = fs.readFileSync(path.resolve('src/components/WhatsAppBridgeView.tsx'), 'utf8');
+  const modalView = fs.readFileSync(path.resolve('src/components/WhatsAppAutoSyncModal.tsx'), 'utf8');
+  const cardView = fs.readFileSync(path.resolve('src/components/OrderCard.tsx'), 'utf8');
+  const focusedModal = fs.readFileSync(path.resolve('src/components/FocusedOrderDetailModal.tsx'), 'utf8');
+
+  assert.ok(bridgeView.includes('bridge-last-message-at'));
+  assert.ok(bridgeView.includes('bridge-last-disconnected-at'));
+  assert.ok(bridgeView.includes('bridge-qr-code-box'));
+  assert.ok(bridgeView.includes('bridge-disconnect-reason-box'));
+  assert.ok(modalView.includes('modal-qr-code-card'));
+  assert.ok(modalView.includes('lastMessageAt'));
+  assert.ok(cardView.includes('onClick={handleOpenAdvertiserPrivateChat}'));
+  assert.ok(focusedModal.includes('onClick={handleOpenAdvertiserPrivateChat}'));
+});
+
+

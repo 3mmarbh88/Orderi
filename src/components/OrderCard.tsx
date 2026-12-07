@@ -631,7 +631,7 @@ export function OrderCard({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-slate-500 mt-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
                 <span className="flex items-center gap-1">
                   <Clock className="w-3 h-3 text-slate-400" />
                   <span>{timeAgo(order.receivedAt)}</span>
@@ -649,6 +649,17 @@ export function OrderCard({
                       ? `${order.crossPostedGroups.length} قروبات: ${order.crossPostedGroups.join('، ')}`
                       : order.groupName}
                   </span>
+                </button>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={handleOpenAdvertiserPrivateChat}
+                  disabled={isAutoReplying}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] transition-colors cursor-pointer"
+                  title="الضغط على اسم المعلن يفتح المحادثة الخاصة ويرسل الرد المحدد في الفلتر"
+                >
+                  <User className="w-3 h-3 text-emerald-600 shrink-0" />
+                  <span className="truncate max-w-[120px]">{order.senderName || 'صاحب الإعلان'}</span>
                 </button>
                 <span>•</span>
                 <span 
@@ -800,9 +811,15 @@ export function OrderCard({
 
             {showFullText && (
               <div className="mt-2.5 pt-2.5 border-t border-slate-200/70">
-                <p className="text-xs text-slate-700 font-mono leading-relaxed whitespace-pre-wrap bg-white p-3 rounded-lg border border-slate-200/60">
+                <button
+                  type="button"
+                  onClick={handleOpenAdvertiserPrivateChat}
+                  disabled={isAutoReplying}
+                  className="w-full text-right text-xs text-slate-700 font-mono leading-relaxed whitespace-pre-wrap bg-white hover:bg-emerald-50/50 p-3 rounded-lg border border-slate-200/80 hover:border-emerald-300 transition-colors cursor-pointer"
+                  title="انقر على نص الرسالة الأصلية لفتح المحادثة الخاصة مع المعلن وإرسال رد الفلتر"
+                >
                   {order.rawText}
-                </p>
+                </button>
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   {/* النقر يرسل رد الفلتر للمعلن عبر WhatsApp Bridge دون استخدام واجهة واتساب */}
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1019,7 +1036,10 @@ export function OrderCard({
                 <div className="text-[11px] text-emerald-900 space-y-1 pt-0.5 leading-relaxed">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-600">المعلن (المستلم):</span>
-                    <strong className="font-bold text-slate-900">{order.senderName || 'صاحب الإعلان'} ({effectivePhone || order.senderPhone})</strong>
+                    <strong className="font-bold text-slate-900">
+                      {order.senderName || 'صاحب الإعلان'}
+                      {(effectivePhone || order.senderPhone) ? ` (${effectivePhone || order.senderPhone})` : ''}
+                    </strong>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-600">قروب الإعلان:</span>

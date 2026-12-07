@@ -93,6 +93,7 @@ export interface BridgeSupervisorEvents {
   onGroupMessage?: (userId: string, event: BridgeGroupMessageEvent) => void;
   onPrivateReply?: (userId: string, event: BridgePrivateReplyEvent) => void;
   onSessionExpired?: (userId: string, reason: string) => void;
+  onAuthStateUpdated?: (userId: string) => void;
 }
 
 function defaultWorkerFactory(): BridgeWorkerHandle {
@@ -262,6 +263,7 @@ export class WhatsAppBridgeSupervisor {
 
     const meta = this.readMeta(sessionDir, cleanUserId);
     const outreachLedger = this.readOutreachLedger(sessionDir);
+    const recentGroupMessages = this.readRecentGroupMessages(sessionDir);
 
     const record: UserSessionRecord = {
       userId: cleanUserId,
@@ -274,7 +276,7 @@ export class WhatsAppBridgeSupervisor {
       pairingStartupTimer: null,
       errorRecoveryTimer: null,
       errorRecoveryAttempts: 0,
-      recentGroupMessages: [],
+      recentGroupMessages,
       pendingSends: new Map(),
       pendingReadOps: new Map(),
       outreachLedger,
@@ -283,7 +285,9 @@ export class WhatsAppBridgeSupervisor {
         userId: cleanUserId,
         state: 'Disconnected',
         phoneNumber: meta.phoneNumber,
+        pairingMethod: null,
         pairingCode: null,
+        qrCodeDataUrl: null,
         pairingCodeExpiresAt: null,
         connectedJid: null,
         lastConnectedAt: meta.lastConnectedAt,
@@ -388,6 +392,37 @@ export class WhatsAppBridgeSupervisor {
       fs.writeFileSync(ledgerPath, encrypted, { encoding: 'utf8', mode: 0o600 });
     } catch {
       // Non-fatal persistence warning
+    }
+  }
+
+  private readRecentGroupMessages(sessionDir: string): BridgeGroupMessageEvent[] {
+    const filePath = path.join(sessionDir, 'recent-messages.enc');
+    try {
+      if (fs.existsSync(filePath)) {
+        const envelope = fs.readFileSync(filePath, 'utf8');
+        const json = decryptBridgePayload(envelope, this.masterSecret, 'recent-messages');
+        const parsed = JSON.parse(json);
+        if (Array.isArray(parsed)) {
+          return parsed.slice(0, this.maxRecentMessagesPerUser);
+        }
+      }
+    } catch {
+      // Ignore unreadable recent-messages cache and rebuild from live stream
+    }
+    return [];
+  }
+
+  private persistRecentGroupMessages(record: UserSessionRecord): void {
+    try {
+      const filePath = path.join(record.sessionDir, 'recent-messages.enc');
+      const encrypted = encryptBridgePayload(
+        JSON.stringify(record.recentGroupMessages.slice(0, this.maxRecentMessagesPerUser)),
+        this.masterSecret,
+        'recent-messages'
+      );
+      fs.writeFileSync(filePath, encrypted, { encoding: 'utf8', mode: 0o600 });
+    } catch {
+      // Non-fatal recent-messages persistence warning
     }
   }
 
@@ -508,13 +543,43 @@ export class WhatsAppBridgeSupervisor {
           }
         }
         console.info(`[Orderi Bridge] Worker state update: ${msg.state}; errorCode=${msg.errorCode || 'none'}.`);
+        const isTerminalOrLive =
+          msg.state === 'Connected' || msg.state === 'Disconnected' || msg.state === 'Session Expired';
+        const resolvedPairingCode =
+          isTerminalOrLive
+            ? null
+            : msg.pairingCode !== undefined
+            ? msg.pairingCode
+            : msg.state === 'Reconnecting' && this.hasPairedSession(record)
+            ? null
+            : record.status.pairingCode;
+        const resolvedQrCodeDataUrl =
+          isTerminalOrLive
+            ? null
+            : msg.qrCodeDataUrl !== undefined
+            ? msg.qrCodeDataUrl
+            : msg.state === 'Reconnecting' && this.hasPairedSession(record)
+            ? null
+            : record.status.qrCodeDataUrl ?? null;
+        const resolvedPairingExpiry =
+          isTerminalOrLive
+            ? null
+            : msg.pairingCodeExpiresAt !== undefined
+            ? msg.pairingCodeExpiresAt
+            : msg.state === 'Reconnecting' && this.hasPairedSession(record)
+            ? null
+            : record.status.pairingCodeExpiresAt;
+        const derivedPhone =
+          !record.status.phoneNumber && msg.connectedJid
+            ? (msg.connectedJid.split('@')[0]?.split(':')[0]?.replace(/\D/g, '') || null)
+            : record.status.phoneNumber;
         this.updateStatus(record, {
           state: msg.state,
-          pairingCode: msg.pairingCode !== undefined ? msg.pairingCode : record.status.pairingCode,
-          pairingCodeExpiresAt:
-            msg.pairingCodeExpiresAt !== undefined
-              ? msg.pairingCodeExpiresAt
-              : record.status.pairingCodeExpiresAt,
+          phoneNumber: derivedPhone,
+          pairingMethod: isTerminalOrLive ? null : record.status.pairingMethod ?? null,
+          pairingCode: resolvedPairingCode,
+          qrCodeDataUrl: resolvedQrCodeDataUrl,
+          pairingCodeExpiresAt: resolvedPairingExpiry,
           connectedJid: msg.connectedJid !== undefined ? msg.connectedJid : record.status.connectedJid,
           // Keep the last disconnect reason visible while the worker retries;
           // the worker explicitly clears both fields only after a successful open.
@@ -541,6 +606,7 @@ export class WhatsAppBridgeSupervisor {
               this.reconnect(record.userId);
             }
           }, retryDelayMs);
+          (record.errorRecoveryTimer as any).unref?.();
         }
         break;
       }
@@ -558,6 +624,7 @@ export class WhatsAppBridgeSupervisor {
             lastMessageAt: evt.receivedAtIso,
           };
           this.persistMeta(record);
+          this.persistRecentGroupMessages(record);
         }
         this.events.onGroupMessage?.(record.userId, evt);
         break;
@@ -596,16 +663,38 @@ export class WhatsAppBridgeSupervisor {
         }
         this.updateStatus(record, {
           state: 'Session Expired',
+          pairingMethod: null,
           pairingCode: null,
+          qrCodeDataUrl: null,
           pairingCodeExpiresAt: null,
           connectedJid: null,
           errorCode: 'SESSION_EXPIRED',
           errorMessage: msg.reason,
         });
         this.events.onSessionExpired?.(record.userId, msg.reason);
+        this.events.onAuthStateUpdated?.(record.userId);
+        break;
+      }
+
+      case 'AUTH_STATE_UPDATED': {
+        this.events.onAuthStateUpdated?.(record.userId);
         break;
       }
     }
+  }
+
+  private hasPairedSession(record: UserSessionRecord): boolean {
+    return record.autoResume || Boolean(record.status.connectedJid);
+  }
+
+  private hasPersistedAuthCreds(record: UserSessionRecord): boolean {
+    return fs.existsSync(path.join(record.sessionDir, 'auth', 'creds.enc'));
+  }
+
+  public canResumePersistedSession(userId: string): boolean {
+    const record = this.getOrCreateRecord(userId);
+    if (!record.autoResume) return false;
+    return this.hasPersistedAuthCreds(record) || fs.existsSync(path.join(record.sessionDir, 'auth'));
   }
 
   public getStatus(userId: string): BridgeSessionPublicStatus {
@@ -620,48 +709,82 @@ export class WhatsAppBridgeSupervisor {
       .reverse();
   }
 
-  public startPairing(userId: string, phoneNumber: string): BridgeSessionPublicStatus {
-    const digits = (phoneNumber || '').replace(/\D/g, '');
-    if (digits.length < 8 || digits.length > 15) {
-      const record = this.getOrCreateRecord(userId);
-      this.updateStatus(record, {
-        state: 'Error',
-        errorCode: 'INVALID_PHONE_NUMBER',
-        errorMessage: 'يرجى إدخال رقم واتساب صحيح (مثال: 97339123456 أو 39123456).',
-      });
-      return this.getStatus(userId);
+  public startPairing(
+    userId: string,
+    phoneNumber: string,
+    pairingMethod: 'pairing_code' | 'qr' = 'pairing_code'
+  ): BridgeSessionPublicStatus {
+    const method: 'pairing_code' | 'qr' = pairingMethod === 'qr' ? 'qr' : 'pairing_code';
+    let digits = (phoneNumber || '').replace(/\D/g, '');
+    if (digits.startsWith('00')) {
+      digits = digits.replace(/^00+/, '');
+    } else if (digits.length === 9 && /^0[1367]\d{7}$/.test(digits)) {
+      digits = digits.slice(1);
     }
-
     const normalizedPhone =
       digits.length === 8 && /^[1367]/.test(digits) ? `973${digits}` : digits;
 
     const record = this.getOrCreateRecord(userId);
 
-    // A restored or already-running WhatsApp session must not be killed just
-    // because the user tapped "Connect" again. In particular, preserve the
-    // existing socket while it is reconnecting after a transient WA_408.
-    if (
-      record.worker &&
-      (record.status.state === 'Connected' ||
-        record.status.state === 'Connecting' ||
-        record.status.state === 'Reconnecting' ||
-        record.status.state === 'Waiting for Pairing')
-    ) {
+    // Never create a new QR/Pairing Code if a valid paired session already exists or is Connected/Reconnecting.
+    if (record.status.state === 'Connected') {
+      return this.getStatus(userId);
+    }
+
+    const effectivePhone = normalizedPhone.length >= 10 ? normalizedPhone : record.status.phoneNumber;
+    const samePhone = Boolean(effectivePhone && record.status.phoneNumber === effectivePhone);
+    const sameMethod = (record.status.pairingMethod || 'pairing_code') === method;
+
+    const preserveExistingWorker =
+      Boolean(record.worker) &&
+      ((record.status.state === 'Reconnecting' && this.hasPairedSession(record) && (method === 'qr' || samePhone)) ||
+        (record.status.state === 'Connecting' &&
+          sameMethod &&
+          (method === 'qr' || samePhone) &&
+          !record.status.pairingCode &&
+          !record.status.qrCodeDataUrl));
+
+    if (preserveExistingWorker) {
       console.info(
         `[Orderi Bridge] Pairing request reused existing worker; state=${record.status.state}.`
       );
       return this.getStatus(userId);
     }
 
+    if (!record.worker && this.hasPairedSession(record) && this.hasPersistedAuthCreds(record)) {
+      return this.resumeSession(userId);
+    }
+
+    if (method === 'pairing_code' && (normalizedPhone.length < 10 || normalizedPhone.length > 15)) {
+      this.updateStatus(record, {
+        state: 'Error',
+        pairingMethod: method,
+        errorCode: 'INVALID_PHONE_NUMBER',
+        errorMessage: 'يرجى إدخال رقم واتساب صحيح بالرمز الدولي (مثال: 97339123456 أو 39123456).',
+      });
+      return this.getStatus(userId);
+    }
+
+    if (record.pairingStartupTimer) {
+      clearTimeout(record.pairingStartupTimer);
+      record.pairingStartupTimer = null;
+    }
+    if (record.errorRecoveryTimer) {
+      clearTimeout(record.errorRecoveryTimer);
+      record.errorRecoveryTimer = null;
+    }
     if (record.worker) {
-      record.worker.kill();
+      const oldWorker = record.worker;
       record.worker = null;
+      oldWorker.kill();
     }
 
     this.updateStatus(record, {
       state: 'Connecting',
-      phoneNumber: normalizedPhone,
+      phoneNumber: effectivePhone || null,
+      pairingMethod: method,
       pairingCode: null,
+      qrCodeDataUrl: null,
       pairingCodeExpiresAt: null,
       errorCode: null,
       errorMessage: null,
@@ -683,16 +806,18 @@ export class WhatsAppBridgeSupervisor {
         errorMessage: 'توقف تجهيز اتصال واتساب دون استجابة من خدمة الربط. تحقق من سجلات الخدمة ثم أعد المحاولة لاحقاً.',
       });
     }, 45_000);
+    (record.pairingStartupTimer as any).unref?.();
     worker.send({
       type: 'INIT_AND_START',
       userId: record.userId,
       sessionDir: record.sessionDir,
       masterSecret: this.masterSecret,
-      phoneNumber: normalizedPhone,
+      phoneNumber: effectivePhone || undefined,
       requestPairingCode: true,
+      pairingMethod: method,
     });
 
-    console.info('[Orderi Bridge] WhatsApp worker startup command sent.');
+    console.info(`[Orderi Bridge] WhatsApp worker startup command sent (method=${method}).`);
     return this.getStatus(userId);
   }
 
@@ -701,14 +826,51 @@ export class WhatsAppBridgeSupervisor {
     if (record.status.state === 'Session Expired') {
       this.updateStatus(record, {
         state: 'Session Expired',
+        pairingMethod: null,
+        pairingCode: null,
+        qrCodeDataUrl: null,
+        pairingCodeExpiresAt: null,
         errorCode: 'SESSION_EXPIRED',
-        errorMessage: 'انتهت صلاحية الجلسة السابقة؛ يرجى الضغط على "ربط واتساب" لاستخراج رمز ربط جديد.',
+        errorMessage: 'انتهت صلاحية الجلسة السابقة؛ يرجى الضغط على "ربط واتساب" لإجراء ربط جديد.',
+      });
+      return this.getStatus(userId);
+    }
+
+    // If the session is NOT paired yet, never switch into a headless wantsPairingCode=false
+    // reconnect loop that invalidates or hides pairing. Preserve an active unexpired code/QR,
+    // or restart pairing cleanly if the user already started a method.
+    if (!this.hasPairedSession(record)) {
+      if (
+        record.worker &&
+        record.status.state === 'Waiting for Pairing' &&
+        (record.status.pairingCode || record.status.qrCodeDataUrl) &&
+        (!record.status.pairingCodeExpiresAt || Date.parse(record.status.pairingCodeExpiresAt) > Date.now())
+      ) {
+        return this.getStatus(userId);
+      }
+      if (record.status.pairingMethod === 'qr') {
+        return this.startPairing(userId, record.status.phoneNumber || '', 'qr');
+      }
+      if (record.status.phoneNumber) {
+        return this.startPairing(userId, record.status.phoneNumber, 'pairing_code');
+      }
+      this.updateStatus(record, {
+        state: 'Disconnected',
+        pairingMethod: null,
+        pairingCode: null,
+        qrCodeDataUrl: null,
+        pairingCodeExpiresAt: null,
+        errorCode: null,
+        errorMessage: 'يرجى اختيار طريقة الربط (QR أو رمز الاقتران) والضغط على "ربط واتساب".',
       });
       return this.getStatus(userId);
     }
 
     this.updateStatus(record, {
       state: 'Reconnecting',
+      pairingCode: null,
+      qrCodeDataUrl: null,
+      pairingCodeExpiresAt: null,
       errorCode: null,
       errorMessage: null,
     });
@@ -736,7 +898,14 @@ export class WhatsAppBridgeSupervisor {
   public resumeSession(userId: string): BridgeSessionPublicStatus {
     const record = this.getOrCreateRecord(userId);
     if (record.worker) return this.getStatus(userId);
-    this.updateStatus(record, { state: 'Reconnecting', errorCode: null, errorMessage: null });
+    this.updateStatus(record, {
+      state: 'Reconnecting',
+      pairingCode: null,
+      qrCodeDataUrl: null,
+      pairingCodeExpiresAt: null,
+      errorCode: null,
+      errorMessage: null,
+    });
     const worker = this.ensureWorker(record);
     worker.send({
       type: 'INIT_AND_START',
@@ -746,6 +915,37 @@ export class WhatsAppBridgeSupervisor {
       phoneNumber: record.status.phoneNumber || undefined,
       requestPairingCode: false,
     });
+    return this.getStatus(userId);
+  }
+
+  /**
+   * Pauses an active worker during an extended license-server outage WITHOUT
+   * clearing autoResume or deleting WhatsApp credentials, so the session resumes
+   * automatically when the auth server recovers.
+   */
+  public pauseForLicenseOutage(userId: string): BridgeSessionPublicStatus {
+    const record = this.getOrCreateRecord(userId);
+    const preservedAutoResume = record.autoResume;
+    if (record.errorRecoveryTimer) {
+      clearTimeout(record.errorRecoveryTimer);
+      record.errorRecoveryTimer = null;
+    }
+    if (record.worker) {
+      const worker = record.worker;
+      record.worker = null;
+      worker.send({ type: 'DISCONNECT', logout: false });
+      setTimeout(() => worker.kill(), 800);
+    }
+    this.updateStatus(record, {
+      state: 'Disconnected',
+      pairingCode: null,
+      qrCodeDataUrl: null,
+      pairingCodeExpiresAt: null,
+      errorCode: 'AUTH_SERVER_TEMPORARY_UNAVAILABLE',
+      errorMessage: 'تعذر التحقق المؤقت من خادم التراخيص — الجلسة محفوظة وسيُعاد وصلها تلقائياً.',
+    });
+    record.autoResume = preservedAutoResume;
+    this.persistMeta(record);
     return this.getStatus(userId);
   }
 
@@ -777,13 +977,16 @@ export class WhatsAppBridgeSupervisor {
 
     this.updateStatus(record, {
       state: 'Disconnected',
+      pairingMethod: null,
       pairingCode: null,
+      qrCodeDataUrl: null,
       pairingCodeExpiresAt: null,
       connectedJid: null,
       errorCode: null,
       errorMessage: null,
       reconnectAttempts: 0,
     });
+    this.events.onAuthStateUpdated?.(record.userId);
 
     return this.getStatus(userId);
   }

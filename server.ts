@@ -13,6 +13,7 @@ import { createBridgeRouter, extractBearerToken } from "./src/server/bridge/brid
 import { verifyBridgeToken } from "./src/server/bridge/whatsappBridgeCrypto";
 import { BridgeWsHub } from "./src/server/bridge/bridgeWsServer";
 import {
+  BridgeBackupController,
   restoreBridgeStateFromSupabase,
   startBridgeStateBackup,
 } from "./src/server/bridge/supabaseStateBackup";
@@ -54,6 +55,7 @@ app.use(express.urlencoded({ extended: true, limit: "35mb" }));
 
 // Isolated WhatsApp Web Bridge Supervisor (Baileys Worker Process + AES-256-GCM Encrypted Sessions)
 let bridgeWsHub: BridgeWsHub | null = null;
+let bridgeBackupController: BridgeBackupController | null = null;
 const bridgeSupervisor = new WhatsAppBridgeSupervisor({
   events: {
     onStatusChange: (userId, status) => {
@@ -88,6 +90,9 @@ const bridgeSupervisor = new WhatsAppBridgeSupervisor({
         whatsAppSession.status = "disconnected";
         whatsAppSession.connectedPhone = null;
       }
+    },
+    onAuthStateUpdated: () => {
+      bridgeBackupController?.triggerDebounced(400);
     },
   },
 });
@@ -126,7 +131,7 @@ async function checkOfficialLicenseStatus(token: string, forceRefresh = false): 
       {
         method: "GET",
         headers: { Authorization: "Bearer " + token },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(12000),
       }
     );
     if (response.status === 401 || response.status === 403) {
@@ -187,10 +192,25 @@ app.use(
       const token = extractBearerToken(req);
       if (!token) return null;
       const check = await checkOfficialLicenseStatus(token);
-      if (check.status !== "active" || !check.userId) return null;
-      bridgeLicenseTokens.set(check.userId, token);
-      bridgeSupervisor.markUserLicensed(check.userId, check.expiresAtMs);
-      return check.userId;
+      let authorizedUserId = check.status === "active" ? check.userId : undefined;
+      let expiresAtMs = check.expiresAtMs;
+      if (!authorizedUserId && check.status === "network_error") {
+        const cached = licenseCheckCache.get(token);
+        const now = Date.now();
+        if (
+          cached?.active &&
+          cached.userId &&
+          now - cached.checkedAt < LICENSE_TRANSIENT_GRACE_MS &&
+          (!cached.expiresAtMs || cached.expiresAtMs > now)
+        ) {
+          authorizedUserId = cached.userId;
+          expiresAtMs = cached.expiresAtMs;
+        }
+      }
+      if (!authorizedUserId) return null;
+      bridgeLicenseTokens.set(authorizedUserId, token);
+      bridgeSupervisor.markUserLicensed(authorizedUserId, expiresAtMs);
+      return authorizedUserId;
     },
     async (userId) => {
       const token = bridgeLicenseTokens.get(userId);
@@ -212,6 +232,12 @@ const bridgeLicenseRecheckTimer = setInterval(async () => {
     const result = await checkOfficialLicenseStatus(token, true);
     if (result.status === "active") {
       bridgeSupervisor.markUserLicensed(userId, result.expiresAtMs);
+      if (
+        bridgeSupervisor.getStatus(userId).state === "Disconnected" &&
+        bridgeSupervisor.canResumePersistedSession(userId)
+      ) {
+        bridgeSupervisor.resumeSession(userId);
+      }
       continue;
     }
     if (result.status === "network_error") {
@@ -219,9 +245,9 @@ const bridgeLicenseRecheckTimer = setInterval(async () => {
       if (!cached || cached.consecutiveNetworkFailures < 5) {
         continue;
       }
-      console.warn("[Orderi Bridge] Auth server unreachable for 5 consecutive checks; pausing worker without logout.");
+      console.warn("[Orderi Bridge] Auth server unreachable for 5 consecutive checks; pausing worker without clearing autoResume.");
       try {
-        await bridgeSupervisor.disconnect(userId, false);
+        bridgeSupervisor.pauseForLicenseOutage(userId);
       } catch {}
       continue;
     }
@@ -2539,7 +2565,7 @@ async function startServer() {
           `[Orderi Bridge] Restored ${restoredState.fileCount} encrypted state file(s) from off-instance backup.`
         );
       }
-      stopBridgeBackup = startBridgeStateBackup({
+      bridgeBackupController = startBridgeStateBackup({
         stateDir: bridgeSupervisor.stateDir,
         supabaseUrl,
         supabaseSecretKey,
@@ -2547,6 +2573,7 @@ async function startServer() {
         encryptionSecret: bridgeSupervisor.masterSecret,
         intervalMs: 20_000,
       });
+      stopBridgeBackup = bridgeBackupController;
     } catch (err: any) {
       console.warn("[Orderi Bridge] Optional Supabase encrypted backup unavailable:", err?.message || err);
     }

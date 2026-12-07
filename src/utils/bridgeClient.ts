@@ -13,7 +13,9 @@ export interface BridgeSessionStatus {
   userId: string;
   state: WhatsAppBridgeConnectionState;
   phoneNumber: string | null;
+  pairingMethod?: 'pairing_code' | 'qr' | null;
   pairingCode: string | null;
+  qrCodeDataUrl?: string | null;
   pairingCodeExpiresAt: string | null;
   connectedJid: string | null;
   lastConnectedAt: string | null;
@@ -74,6 +76,8 @@ export interface BridgeSendOutreachParams {
   groupJid?: string;
   originalMessageId?: string;
   originalSenderName?: string;
+  originalMessageText?: string;
+  sourceMessageTimestamp?: number;
   message: string;
 }
 
@@ -100,7 +104,9 @@ export function createInitialBridgeStatus(userId = ''): BridgeSessionStatus {
     userId,
     state: 'Disconnected',
     phoneNumber: null,
+    pairingMethod: null,
     pairingCode: null,
+    qrCodeDataUrl: null,
     pairingCodeExpiresAt: null,
     connectedJid: null,
     lastConnectedAt: null,
@@ -440,6 +446,10 @@ class OrderiBridgeClient {
       if (!orderiToken) {
         throw new Error('انتهت جلسة Orderi؛ سجّل الدخول مجدداً قبل ربط واتساب.');
       }
+      if (orderiToken.startsWith('ORD-BIO-')) {
+        throw new Error('جلسة البصمة محلية فقط — يلزم تسجيل الدخول برقم الهاتف وكلمة المرور لتوثيق ربط WhatsApp Bridge مع الخادم.');
+      }
+      const isLocalPlaceholderUserId = /^(captain_|capt-)/i.test(userId);
       const origin = resolveBridgeApiOrigin();
       const resp = await fetch(`${origin}/api/bridge/auth/session`, {
         method: 'POST',
@@ -447,7 +457,7 @@ class OrderiBridgeClient {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${orderiToken}`,
         },
-        body: JSON.stringify({ userId }),
+        body: JSON.stringify(isLocalPlaceholderUserId ? {} : { userId }),
       });
       let data: any = null;
       try {
@@ -456,6 +466,9 @@ class OrderiBridgeClient {
         throw new Error(`خدمة WhatsApp Bridge أعادت استجابة غير صالحة (HTTP ${resp.status}). تحقق من عنوان الخدمة ونشرها.`);
       }
       if (!resp.ok || !data?.bridgeToken) {
+        if (resp.status === 401) {
+          throw new Error(data?.error || 'انتهت صلاحية جلسة حساب Orderi؛ يرجى إعادة تسجيل الدخول ثم ربط واتساب.');
+        }
         throw new Error(data?.error || `تعذرت مصادقة جلسة WhatsApp Bridge (HTTP ${resp.status}).`);
       }
       this.bridgeToken = data.bridgeToken;
@@ -522,23 +535,31 @@ class OrderiBridgeClient {
     return this.currentStatus;
   }
 
-  public async connectWithPhoneNumber(phoneNumber: string): Promise<BridgeSessionStatus> {
+  public async connectWithPhoneNumber(
+    phoneNumber: string,
+    pairingMethod: 'pairing_code' | 'qr' = 'pairing_code'
+  ): Promise<BridgeSessionStatus> {
     this.enabled = true;
+    const method: 'pairing_code' | 'qr' = pairingMethod === 'qr' ? 'qr' : 'pairing_code';
     try {
-      console.info(`[Orderi Bridge] Starting pairing request against ${new URL(resolveBridgeApiOrigin()).host}.`);
+      console.info(`[Orderi Bridge] Starting pairing request (${method}) against ${new URL(resolveBridgeApiOrigin()).host}.`);
     } catch {
       console.warn('[Orderi Bridge] Bridge API origin is invalid.');
     }
     this.emitStatus({
       ...this.currentStatus,
       state: 'Connecting',
+      pairingMethod: method,
+      pairingCode: null,
+      qrCodeDataUrl: null,
+      pairingCodeExpiresAt: null,
       errorCode: null,
       errorMessage: null,
     });
     try {
       const resp = await this.authedFetch('/api/bridge/session/connect', {
         method: 'POST',
-        body: JSON.stringify({ phoneNumber }),
+        body: JSON.stringify({ phoneNumber, pairingMethod: method }),
       });
       let data: any = null;
       try {
@@ -547,7 +568,9 @@ class OrderiBridgeClient {
         throw new Error(`خدمة WhatsApp Bridge أعادت استجابة غير صالحة (HTTP ${resp.status}).`);
       }
       if (!resp.ok || !data?.status) {
-        throw new Error(data?.error || data?.errorMessage || `تعذر بدء الربط (HTTP ${resp.status}).`);
+        const apiError: any = new Error(data?.error || data?.errorMessage || `تعذر بدء الربط (HTTP ${resp.status}).`);
+        if (data?.errorCode) apiError.errorCode = data.errorCode;
+        throw apiError;
       }
       this.emitStatus(data.status);
       void this.syncAndConnectWs();
@@ -559,7 +582,11 @@ class OrderiBridgeClient {
       const errStatus: BridgeSessionStatus = {
         ...this.currentStatus,
         state: 'Error',
-        errorCode: 'CONNECT_REQUEST_FAILED',
+        pairingMethod: method,
+        pairingCode: null,
+        qrCodeDataUrl: null,
+        pairingCodeExpiresAt: null,
+        errorCode: String(err?.errorCode || 'CONNECT_REQUEST_FAILED'),
         errorMessage: String(err?.message || 'تعذر الاتصال بخدمة WhatsApp Bridge.'),
       };
       this.emitStatus(errStatus);
@@ -571,6 +598,9 @@ class OrderiBridgeClient {
     this.enabled = true;
     const resp = await this.authedFetch('/api/bridge/session/reconnect', { method: 'POST' });
     const data = await resp.json();
+    if (!resp.ok && !data?.status) {
+      throw new Error(data?.error || data?.errorMessage || `تعذر إعادة الاتصال بـ Bridge (HTTP ${resp.status}).`);
+    }
     if (data?.status) {
       this.emitStatus(data.status);
       void this.syncAndConnectWs();
@@ -716,6 +746,7 @@ class OrderiBridgeClient {
     try {
       const token = await this.ensureAuthToken();
       await this.refreshStatus();
+      const activeToken = this.bridgeToken || token;
 
       if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
         return;
@@ -728,7 +759,7 @@ class OrderiBridgeClient {
         lastSeenTs = Number(localStorage.getItem(STORAGE_LAST_SEEN_TS_KEY) || 0);
       } catch {}
       const afterQuery = lastSeenTs > 0 ? `&after=${encodeURIComponent(String(lastSeenTs))}` : '';
-      const wsUrl = `${wsBase}/api/bridge/ws?token=${encodeURIComponent(token)}${afterQuery}`;
+      const wsUrl = `${wsBase}/api/bridge/ws?token=${encodeURIComponent(activeToken)}${afterQuery}`;
 
       const socket = new WebSocket(wsUrl);
       this.ws = socket;

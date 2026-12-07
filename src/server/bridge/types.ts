@@ -20,7 +20,9 @@ export interface BridgeSessionPublicStatus {
   userId: string;
   state: WhatsAppBridgeConnectionState;
   phoneNumber: string | null;
+  pairingMethod?: 'pairing_code' | 'qr' | null;
   pairingCode: string | null;
+  qrCodeDataUrl?: string | null;
   pairingCodeExpiresAt: string | null;
   connectedJid: string | null;
   lastConnectedAt: string | null;
@@ -129,10 +131,13 @@ export type SupervisorToWorkerMessage =
       masterSecret: string;
       phoneNumber?: string;
       requestPairingCode: boolean;
+      pairingMethod?: 'pairing_code' | 'qr';
     }
   | {
       type: 'RECONNECT';
       phoneNumber?: string;
+      requestPairingCode?: boolean;
+      pairingMethod?: 'pairing_code' | 'qr';
     }
   | {
       type: 'DISCONNECT';
@@ -162,6 +167,7 @@ export type WorkerToSupervisorMessage =
       userId: string;
       state: WhatsAppBridgeConnectionState;
       pairingCode?: string | null;
+      qrCodeDataUrl?: string | null;
       pairingCodeExpiresAt?: string | null;
       connectedJid?: string | null;
       errorCode?: string | null;
@@ -197,5 +203,9 @@ export type WorkerToSupervisorMessage =
     }
   | {
       type: 'PONG';
+      userId: string;
+    }
+  | {
+      type: 'AUTH_STATE_UPDATED';
       userId: string;
     };
