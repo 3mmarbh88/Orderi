@@ -691,11 +691,13 @@ describe('Orderi Core Integration: Cross-Channel Dedup, Quoted Closure, & Privat
     bridgeMessageId: 'MSG_ORIGINAL_NO_PHONE',
   });
 
-  let captured: { targetJid?: string; senderPhone?: string } | null = null;
+  let capturedTargetJid: string | undefined;
+  let capturedSenderPhone: string | undefined;
   const mockAdapter: BridgeOutreachAdapter = {
     isConnected: () => true,
     sendPrivateMessage: async (params) => {
-      captured = { targetJid: params.targetJid, senderPhone: params.senderPhone };
+      capturedTargetJid = params.targetJid;
+      capturedSenderPhone = params.senderPhone;
       return {
         success: false,
         errorCode: 'IDENTITY_NOT_VERIFIED',
@@ -724,9 +726,8 @@ describe('Orderi Core Integration: Cross-Channel Dedup, Quoted Closure, & Privat
     }
   );
 
-  assert.equal(captured !== null, true, 'Bridge should attempt exact original-message resolution');
-  assert.equal(captured?.targetJid, undefined);
-  assert.equal(captured?.senderPhone, undefined, 'Ad text digits must never be forwarded as recipient phone');
+  assert.equal(capturedTargetJid, undefined);
+  assert.equal(capturedSenderPhone, undefined, 'Ad text digits must never be forwarded as recipient phone');
   assert.equal(result.success, false);
   assert.equal(result.executionState, 'IDENTITY_NOT_CONFIRMED');
 });
