@@ -679,7 +679,60 @@ describe('Orderi Core Integration: Cross-Channel Dedup, Quoted Closure, & Privat
     assert.equal(validClosure?.verdict, 'confirmed_closed');
   });
 
-  test('executePrivateAdvertiserOutreach routes through Bridge with verified JID and returns sentMessageId', async () => {
+  test('Group outreach never forwards an unlabelled ad-text phone as the private recipient', async () => {
+  const order = makeSampleOrder({
+    id: 'ord-no-phone-fallback',
+    rawText: 'طلب توصيل من المنامة إلى الرفاع 2 دينار 39112233',
+    senderName: 'معلن معروف',
+    senderPhone: '',
+    senderPhoneSource: 'none',
+    bridgeGroupJid: '1203630001@g.us',
+    bridgeParticipantJid: '',
+    bridgeMessageId: 'MSG_ORIGINAL_NO_PHONE',
+  });
+
+  let capturedTargetJid: string | undefined;
+  let capturedSenderPhone: string | undefined;
+  const mockAdapter: BridgeOutreachAdapter = {
+    isConnected: () => true,
+    sendPrivateMessage: async (params) => {
+      capturedTargetJid = params.targetJid;
+      capturedSenderPhone = params.senderPhone;
+      return {
+        success: false,
+        errorCode: 'IDENTITY_NOT_VERIFIED',
+        errorMessage: 'No exact sender identity',
+        timestamp: new Date().toISOString(),
+      };
+    },
+  };
+
+  const result = await executePrivateAdvertiserOutreach(
+    order,
+    'أنا جاهز لاستلام الطلب',
+    'المنامة',
+    {
+      autoSend: true,
+      backgroundOnly: true,
+      useBridge: true,
+      bridgeOutreach: mockAdapter,
+      latestOrders: [order],
+      nativeBridge: {
+        isNativeAndroid: () => false,
+        getPrivateOutreachStatus: async () => ({ status: 'NOT_ATTEMPTED' }),
+        reachAdvertiserPrivateChat: async () => ({ success: false, method: 'none', status: 'BACKGROUND_SEND_UNAVAILABLE' }),
+        openWhatsAppPrivateConversation: async () => ({ success: false, method: 'none' }),
+      },
+    }
+  );
+
+  assert.equal(capturedTargetJid, undefined);
+  assert.equal(capturedSenderPhone, undefined, 'Ad text digits must never be forwarded as recipient phone');
+  assert.equal(result.success, false);
+  assert.equal(result.executionState, 'IDENTITY_NOT_CONFIRMED');
+});
+
+test('executePrivateAdvertiserOutreach routes through Bridge with verified JID and returns sentMessageId', async () => {
     const order = makeSampleOrder({
       id: 'ord-send-via-bridge-1',
       bridgeGroupJid: '1203630001@g.us',

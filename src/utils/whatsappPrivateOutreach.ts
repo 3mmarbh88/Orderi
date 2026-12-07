@@ -442,23 +442,9 @@ export function resolveAdvertiserContact(order: ParsedOrder): AdvertiserContactR
     };
   }
 
-  // Case B.2: Exactly one phone in text and it is NOT labeled as customer
-  if (classifiedCandidates.length === 1 && customerCandidates.length === 0) {
-    const single = classifiedCandidates[0];
-    return {
-      phone: single.phone,
-      displayPhone: single.displayPhone,
-      name,
-      advertiserVerified: true,
-      confidence: 'extracted_from_text',
-      candidatePhones,
-      candidatesDetailed: classifiedCandidates,
-      advertiserCandidate: single,
-      source: 'text_extraction',
-      groupName,
-      orderId: order.id,
-    };
-  }
+  // An unlabeled phone number is not proof of advertiser identity.
+  // It may belong to a customer or another person mentioned in the ad.
+  // Only an explicitly labeled advertiser number or trusted sender metadata above is eligible.
 
   // Case B.3: Multiple conflicting / ambiguous numbers (never auto-pick!)
   if (classifiedCandidates.length > 1 && advertiserCandidates.length !== 1) {
@@ -969,11 +955,25 @@ export async function executePrivateAdvertiserOutreach(
   // using verified original JID or verified phone (NEVER display-name alone!).
   const verifiedBridgeJid = (orderWithRef.bridgeParticipantJid || '').trim();
 
+  const originalBridgeMessageId = String(
+    orderWithRef.bridgeMessageId ||
+    orderWithRef.sourceMessageId ||
+    orderWithRef.ingestionMessageIds?.[0] ||
+    ''
+  ).trim();
+  const isDirectPrivateContext = Boolean(
+    orderWithRef.isDirectPrivate ||
+    (orderWithRef.groupName || '').includes('خاص') ||
+    (orderWithRef.groupName || '').includes('دايركت')
+  );
+  const verifiedDirectPhone = isDirectPrivateContext && resolution.source === 'direct_private_meta'
+    ? targetPhone
+    : null;
   const hasVerifiedBridgeTarget = Boolean(
     (verifiedBridgeJid &&
-      (verifiedBridgeJid.includes('@s.whatsapp.net') || verifiedBridgeJid.includes('@lid'))) ||
-      targetPhone ||
-      (sourceGroupJid.endsWith('@g.us') && Boolean((orderWithRef.rawText || '').trim()))
+      (verifiedBridgeJid.endsWith('@s.whatsapp.net') || verifiedBridgeJid.endsWith('@lid'))) ||
+      verifiedDirectPhone ||
+      (sourceGroupJid.endsWith('@g.us') && originalBridgeMessageId)
   );
 
   // Prefer WhatsApp Bridge. If it is unavailable, continue to Android only when
@@ -1018,9 +1018,11 @@ export async function executePrivateAdvertiserOutreach(
         orderId: orderWithRef.id,
         operationId,
         targetJid: verifiedBridgeJid || undefined,
-        senderPhone: targetPhone || undefined,
+        // Group outreach must resolve the sender from the exact original Bridge message.
+        // Never pass a number extracted from ad text as a fallback recipient.
+        senderPhone: verifiedDirectPhone || undefined,
         groupJid: sourceGroupJid || undefined,
-        originalMessageId: orderWithRef.bridgeMessageId || orderWithRef.sourceMessageId || orderWithRef.ingestionMessageIds?.[0],
+        originalMessageId: originalBridgeMessageId || undefined,
         originalSenderName: targetName || undefined,
         originalMessageText: orderWithRef.rawText || undefined,
         sourceMessageTimestamp: orderWithRef.sourceMessageTimestamp || undefined,
