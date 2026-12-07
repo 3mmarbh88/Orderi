@@ -49,7 +49,7 @@ async function startBridgeService(): Promise<void> {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
-    if (origin && (allowedOrigins.length === 0 || allowedOrigins.includes(origin))) {
+    if (origin && allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
