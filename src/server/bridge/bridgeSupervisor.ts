@@ -161,7 +161,7 @@ export class WhatsAppBridgeSupervisor {
   private readonly workerFactory: BridgeWorkerFactory;
   private readonly events: BridgeSupervisorEvents;
   private readonly sessions = new Map<string, UserSessionRecord>();
-  private readonly maxRecentMessagesPerUser = 150;
+  private readonly maxRecentMessagesPerUser = 2000;
   private readonly watchdogTimer: ReturnType<typeof setInterval>;
   private isShuttingDown = false;
 
