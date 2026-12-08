@@ -206,7 +206,12 @@ async function startBridgeService(): Promise<void> {
     masterSecret: encryptionSecret,
     events: {
       onStatusChange: (userId, status) => bridgeWsHub?.broadcastStatus(userId, status),
-      onGroupMessage: (userId, event) => bridgeWsHub?.broadcastGroupMessage(userId, event),
+      onGroupMessage: (userId, event) => {
+        bridgeWsHub?.broadcastGroupMessage(userId, event);
+        // Persist the encrypted replay buffer soon after each inbound group message.
+        // This narrows the loss window on ephemeral hosts such as Render Free.
+        stateBackupController?.triggerDebounced(750);
+      },
       onPrivateReply: (userId, event) => bridgeWsHub?.broadcastPrivateReply(userId, event),
       onSessionExpired: (userId, reason) => bridgeWsHub?.broadcastSessionExpired(userId, reason),
       onAuthStateUpdated: () => stateBackupController?.triggerDebounced(400),
@@ -215,12 +220,28 @@ async function startBridgeService(): Promise<void> {
   supervisorRef = supervisor;
 
   app.get('/api/bridge/health', (_req, res) => {
+    const bridge = supervisor.getHealthSummary();
+    const whatsappState =
+      bridge.connectedSessions > 0
+        ? 'connected'
+        : bridge.reconnectingSessions > 0
+        ? 'reconnecting'
+        : bridge.totalSessions > 0
+        ? 'disconnected'
+        : 'not_paired';
+
     res.json({
       status: 'ok',
       service: 'orderi-bridge',
       timestamp: new Date().toISOString(),
       persistentStateConfigured: true,
       stateStorage: 'supabase-encrypted',
+      whatsapp: {
+        state: whatsappState,
+        totalSessions: bridge.totalSessions,
+        connectedSessions: bridge.connectedSessions,
+        reconnectingSessions: bridge.reconnectingSessions,
+      },
     });
   });
 
