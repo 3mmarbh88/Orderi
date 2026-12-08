@@ -416,6 +416,71 @@ describe('WhatsAppBridgeSupervisor State Machine, Worker Isolation & Verified Ou
     supervisor2.shutdownAll();
   });
 
+  test('Encrypted inbound replay buffer retains more than 150 messages across supervisor restart', () => {
+    const stateDir = createTempDir('orderi-message-replay-');
+    const workers = new Map<string, MockBridgeWorker>();
+    const supervisor = new WhatsAppBridgeSupervisor({
+      stateDir,
+      workerFactory: (userId) => {
+        const worker = new MockBridgeWorker();
+        workers.set(userId, worker);
+        return worker;
+      },
+    });
+
+    supervisor.startPairing('user-backlog', '97339123456');
+    const worker = workers.get('user-backlog')!;
+    worker.emitWorkerMessage({
+      type: 'STATE_UPDATE',
+      userId: 'user-backlog',
+      state: 'Connected',
+      connectedJid: '97339123456@s.whatsapp.net',
+    });
+
+    for (let i = 0; i < 175; i += 1) {
+      const timestamp = Date.now() + i;
+      worker.emitWorkerMessage({
+        type: 'GROUP_MESSAGE',
+        userId: 'user-backlog',
+        payload: {
+          eventId: `event-${i}`,
+          userId: 'user-backlog',
+          messageId: `message-${i}`,
+          groupJid: '120363000111222@g.us',
+          groupName: 'Orderi test group',
+          senderJid: '97339112233@s.whatsapp.net',
+          senderPhone: '97339112233',
+          senderName: 'Test advertiser',
+          rawText: `test message ${i}`,
+          messageType: 'text',
+          isSticker: false,
+          isImage: false,
+          timestamp,
+          receivedAtIso: new Date(timestamp).toISOString(),
+          isFromMe: false,
+          isPrivateChat: false,
+          ignoredForOrderExtraction: false,
+        },
+      });
+    }
+
+    assert.equal(supervisor.getRecentGroupMessages('user-backlog').length, 175);
+    assert.equal(supervisor.getHealthSummary().connectedSessions, 1);
+    supervisor.shutdownAll();
+
+    const restored = new WhatsAppBridgeSupervisor({
+      stateDir,
+      workerFactory: (userId) => {
+        const worker = new MockBridgeWorker();
+        workers.set(userId, worker);
+        return worker;
+      },
+    });
+    assert.equal(restored.getRecentGroupMessages('user-backlog').length, 175);
+    assert.equal(restored.getRecentGroupMessages('user-backlog')[0].messageId, 'message-0');
+    restored.shutdownAll();
+  });
+
   test('Repeated pairing request preserves an active or reconnecting worker', () => {
     const stateDir = createTempDir('orderi-preserve-worker-');
     const workers: MockBridgeWorker[] = [];
