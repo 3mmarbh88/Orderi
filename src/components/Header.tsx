@@ -204,7 +204,7 @@ export function Header({
                 >
                   <img 
                     src="/logo.png" 
-                    alt="Ordari Bahrain Radar" 
+                    alt="Rio Bahrain Radar" 
                     className="w-full h-full object-cover rounded-[7px] sm:rounded-[12px]" 
                     referrerPolicy="no-referrer"
                   />
@@ -217,7 +217,7 @@ export function Header({
 
               <div className="min-w-0">
                 <div className="flex items-center gap-1 sm:gap-1.5">
-                  <span className="text-base sm:text-xl font-black tracking-tight text-slate-900 font-['Plus_Jakarta_Sans',sans-serif]">Ordari</span>
+                  <span className="text-base sm:text-xl font-black tracking-tight text-slate-900 font-['Plus_Jakarta_Sans',sans-serif]">Rio</span>
                   <span className="text-[8px] sm:text-xs px-1 sm:px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200/60 shadow-2xs">
                     🇧🇭
                   </span>
@@ -808,7 +808,7 @@ export function Header({
             </div>
 
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
-              هل أنت متأكد من رغبتك في إغلاق برنامج Ordari بالكامل؟ سيتم إيقاف المراقبة اللحظية للرادار وقناة سحب طلبات الواتساب وحفظ سجل عملك وإغلاق التطبيق بأمان.
+              هل أنت متأكد من رغبتك في إغلاق برنامج Rio بالكامل؟ سيتم إيقاف المراقبة اللحظية للرادار وقناة سحب طلبات الواتساب وحفظ سجل عملك وإغلاق التطبيق بأمان.
             </p>
 
             {currentUser && (
