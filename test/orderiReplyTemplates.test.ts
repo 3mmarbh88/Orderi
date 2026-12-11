@@ -40,3 +40,22 @@ test('unsupported placeholders block sending', () => {
     broadcastIncludeQuote: true,
   }, { area: 'المنامة' }), /ORDERI_TEMPLATE_PLACEHOLDER_UNSUPPORTED/);
 });
+
+
+test('unsupported placeholders with underscores are rejected', () => {
+  assert.throws(() => renderOrderiReplyTemplate('accept', {
+    customResponseTemplate: 'رد {unknown_field}',
+    broadcastReplayTemplate: 'تم',
+    broadcastDefaultDoneText: '(تم)',
+    broadcastIncludeQuote: true,
+  }, { area: 'المنامة' }), /ORDERI_TEMPLATE_PLACEHOLDER_UNSUPPORTED/);
+});
+
+test('required context is not silently left blank', () => {
+  assert.throws(() => renderOrderiReplyTemplate('accept', {
+    customResponseTemplate: 'مندوب في {area}',
+    broadcastReplayTemplate: 'تم',
+    broadcastDefaultDoneText: '(تم)',
+    broadcastIncludeQuote: true,
+  }, {}), /ORDERI_TEMPLATE_CONTEXT_MISSING:area/);
+});
