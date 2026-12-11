@@ -75,3 +75,35 @@ Not exposed:
 ## Important implementation blocker to resolve before enabling writes
 
 The current Bridge outreach route accepts a message payload and immediately sends it. It has no native human-approval state. The connector must introduce a server-side approval ledger and one-time execution grant before it can safely invoke this route. Do not simply proxy `/api/bridge/outreach/send` to Muse.
+
+
+## Orderi Filter Settings are the source of truth for all replies
+
+This is a confirmed product requirement: Muse must NOT invent, paraphrase, or substitute its own WhatsApp reply text. It must use the captain's saved Orderi `OrderFilter` settings.
+
+Relevant existing fields verified in `src/types.ts` and `src/components/FilterSettings.tsx`:
+
+- `customResponseTemplate`: the configured quick WhatsApp reply used when accepting/reserving an order. The current UI supports the `{area}` placeholder.
+- `broadcastReplayTemplate`: the configured completion/“تم” replay template. The current UI supports `{doneText}`, `{quote}`, `{from}`, and `{to}`.
+- `broadcastDefaultDoneText`: the configured completion marker (default currently shown as `(تم) ✅`).
+- `broadcastIncludeQuote`: whether the original advertisement should be quoted in the completion reply.
+- `allowAccessibilityAutoOutreach`, `whatsAppBridgeEnabled`, and `preferBridgeOutreach`: channel/behavior settings that must be respected by the app's existing policy; Muse must not override them.
+
+Required behavior:
+
+1. The connector reads these settings server-side for the authenticated captain only. It must never accept a template string or captain ID from Muse as authoritative.
+2. For an accept/reserve reply, render the exact saved `customResponseTemplate`, replacing only supported placeholders such as `{area}` with trusted Orderi order/location data.
+3. For a completion reply, render the exact saved `broadcastReplayTemplate`, replacing only the documented placeholders with trusted Orderi values and honoring `broadcastDefaultDoneText` and `broadcastIncludeQuote`.
+4. Preserve the user's configured wording, punctuation, emojis, line breaks, and quote behavior. Do not add AI-generated introductions, explanations, signatures, or extra sentences.
+5. Muse may explain or recommend which existing Orderi template applies, but it may not change the actual outgoing text. If a needed template is empty, unsupported, or ambiguous, stop and ask the user to configure it in Orderi rather than making up a reply.
+6. Show the fully rendered exact text, recipient, group/private destination, and order reference in the Orderi approval screen. The approval is for that exact payload only; editing any character invalidates it and requires a new approval.
+7. After explicit approval, send the exact rendered payload through the existing Bridge outreach mechanism, with idempotency protection and delivery-result logging.
+8. Do not use the completion template as an acceptance reply or vice versa. Keep the two flows distinct and follow the existing Orderi action semantics.
+9. The connector is read-only with respect to Filter Settings in the first release. Muse can read the applicable templates but cannot edit them; the user changes templates in Orderi's Filter Settings.
+
+Acceptance tests:
+- A custom `{area}` acceptance template is sent byte-for-byte after placeholder substitution and approval.
+- A completion template uses the saved done text, quote preference, and from/to placeholders exactly.
+- Muse cannot override the saved template by passing a different `message` field.
+- A changed template, recipient, order, or rendered message invalidates any pending approval.
+- Missing template or missing required placeholder data blocks sending and returns a clear error.
