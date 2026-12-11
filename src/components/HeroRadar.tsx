@@ -159,7 +159,7 @@ export function HeroRadar({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 sm:gap-2">
                   <h1 className="text-base sm:text-2xl font-black tracking-tight text-white font-['Plus_Jakarta_Sans',sans-serif]">
-                    Ordari
+                    Rio
                   </h1>
                   <button
                     type="button"
