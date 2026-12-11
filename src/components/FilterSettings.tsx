@@ -56,6 +56,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { DestinationHunterCard } from './DestinationHunterCard';
+import { MuseConnectorPanel } from './MuseConnectorPanel';
 import { ClosureHunterCard } from './ClosureHunterCard';
 import { LocalAISettings } from './LocalAISettings';
 import { OrderFilter, AreaLocation, AlertToneId, VibrationPatternId, CaptainUser } from '../types';
@@ -2963,6 +2964,8 @@ export function FilterSettings({
         </div>
 
       </div>
+
+      <MuseConnectorPanel enabled={Boolean(currentUser)} />
 
       {/* Save & Exit Buttons at bottom */}
       <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-4">
