@@ -4744,7 +4744,7 @@ function OrderiApp({
 
       {/* Footer */}
       <footer className="mt-auto py-6 border-t border-slate-200/80 bg-white text-center text-xs text-slate-500">
-        <p>Ordari — نظام مراقبة وتوزيع طلبات التوصيل الذكي في مملكة البحرين 🇧🇭</p>
+        <p>Rio — مساعد التوصيل الذكي في مملكة البحرين 🇧🇭</p>
       </footer>
 
     </div>
