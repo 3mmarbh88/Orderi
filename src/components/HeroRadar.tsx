@@ -145,7 +145,7 @@ export function HeroRadar({
                 <div className="w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl overflow-hidden shadow-xl shadow-emerald-500/25 border-2 border-emerald-400/40 bg-white p-0.5 flex items-center justify-center">
                   <img 
                     src="/logo.png" 
-                    alt="Ordari 3D Radar" 
+                    alt="Rio 3D Radar" 
                     className="w-full h-full object-cover rounded-[9px] sm:rounded-[12px]" 
                     referrerPolicy="no-referrer"
                   />
