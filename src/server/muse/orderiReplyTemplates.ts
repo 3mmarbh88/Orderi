@@ -49,7 +49,8 @@ export function renderOrderiReplyTemplate(
       };
 
   const allowed = new Set(Object.keys(values));
-  const rendered = template.replace(/\{([a-zA-Z]+)\}/g, (_match, key: string) => {
+  const rendered = template.replace(/\{([^{}]+)\}/g, (_match, rawKey: string) => {
+    const key = rawKey.trim();
     if (!allowed.has(key)) throw new Error('ORDERI_TEMPLATE_PLACEHOLDER_UNSUPPORTED');
     const value = values[key];
     if (key !== 'quote' && !value.trim()) {
