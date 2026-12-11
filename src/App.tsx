@@ -3802,7 +3802,7 @@ function OrderiApp({
         </div>
 
         <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-          تم إغلاق برنامج Ordari بالكامل 🛑
+          تم إغلاق برنامج Rio بالكامل 🛑
         </h1>
 
         <p className="text-xs sm:text-sm text-slate-400 mt-2.5 max-w-md mx-auto leading-relaxed">
