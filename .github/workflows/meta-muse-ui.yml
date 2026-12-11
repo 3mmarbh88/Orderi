@@ -1,0 +1,32 @@
+name: Meta Muse UI Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/App.tsx"
+      - "src/components/FilterSettings.tsx"
+      - "src/components/MuseConnectorPanel.tsx"
+      - "src/utils/authManager.ts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/meta-muse-ui.yml"
+  push:
+    branches: [feature/meta-muse-orderi-ui]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: TypeScript validation
+        run: bun run lint
+      - name: Production build
+        run: bun run build
