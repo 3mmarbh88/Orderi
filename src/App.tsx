@@ -81,7 +81,7 @@ import { SpiderControlCenter } from './components/SpiderControlCenter';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { recordSpiderEvent, updateSpiderStats } from './utils/spiderCrawler';
 import { DiscoveredGroupLink, CaptainUser } from './types';
-import { getCurrentUser, setCurrentUser as setStoredCurrentUser, isProgramActivated, normalizeBahrainPhone, checkServerSubscription, getAuthToken, logout } from './utils/authManager';
+import { getCurrentUser, setCurrentUser as setStoredCurrentUser, isProgramActivated, normalizeBahrainPhone, checkServerSubscription, getAuthToken, logout, ORDERI_SERVER_URL } from './utils/authManager';
 import {
   markAuthenticatedSession,
   clearAuthenticatedSession,
@@ -990,6 +990,52 @@ function OrderiApp({
       localStorage.setItem('orderi_real_orders', JSON.stringify(orders));
     } catch {}
   }, [orders]);
+
+
+  // Keep the Muse-visible reply templates synchronized to the authenticated captain record.
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!currentUser?.id || !token) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      fetch(`${ORDERI_SERVER_URL}/api/auth/muse-filter-settings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          filter: {
+            customResponseTemplate: filter.customResponseTemplate || '',
+            broadcastReplayTemplate: filter.broadcastReplayTemplate || '',
+            broadcastDefaultDoneText: filter.broadcastDefaultDoneText || '(تم) ✅',
+            broadcastIncludeQuote: filter.broadcastIncludeQuote !== false,
+            allowAccessibilityAutoOutreach: filter.allowAccessibilityAutoOutreach === true,
+            whatsAppBridgeEnabled: filter.whatsAppBridgeEnabled === true,
+            preferBridgeOutreach: filter.preferBridgeOutreach === true,
+          },
+        }),
+        signal: controller.signal,
+      }).catch((error) => {
+        if (error?.name !== 'AbortError') {
+          console.warn('[Orderi Muse] Filter template sync is unavailable; local settings remain active.');
+        }
+      });
+    }, 900);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    currentUser?.id,
+    filter.customResponseTemplate,
+    filter.broadcastReplayTemplate,
+    filter.broadcastDefaultDoneText,
+    filter.broadcastIncludeQuote,
+    filter.allowAccessibilityAutoOutreach,
+    filter.whatsAppBridgeEnabled,
+    filter.preferBridgeOutreach,
+  ]);
 
   // Save filter & accepted orders to localStorage
   useEffect(() => {
